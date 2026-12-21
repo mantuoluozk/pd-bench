@@ -1,0 +1,13 @@
+endpoints:
+  router: http://<ROUTER_HOST>:30000
+  p_metrics: http://<P_HOST>:32024
+  d_metrics: http://<D_HOST>:32026
+
+tokenizer_path: /path/to/model
+
+scenarios:
+  - name: long_100k_1k_cache90
+    input_len: 102400
+    output_len: 1024
+    cache_hit: 0.90
+    sla: { ttft_mean: 4000, tpot_mean: 20 }

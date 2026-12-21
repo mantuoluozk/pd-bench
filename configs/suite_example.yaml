@@ -1,0 +1,52 @@
+endpoints:
+  router: http://<ROUTER_HOST>:30000
+  p_metrics: http://<P_HOST>:32024
+  d_metrics: http://<D_HOST>:32026
+
+tokenizer_path: /path/to/model
+
+scenarios:
+  - name: agent_40k_200_nocache
+    input_len: 40960
+    output_len: 200
+    cache_hit: 0.0
+    sla: { ttft_p90: 8000 }
+
+  - name: content_512_8k_nocache
+    input_len: 512
+    output_len: 8192
+    cache_hit: 0.0
+    sla: { ttft_p90: 2000, tpot_p90: 35 }
+
+  - name: short_200_200_single
+    mode: single
+    input_len: 200
+    output_len: 200
+    cache_hit: 0.0
+    sla: { ttft_p90: 2000, tpot_p90: 35 }
+
+  - name: prefill_only_128k_1
+    mode: p_only
+    input_len: 131072
+    output_len: 1
+    cache_hit: 0.90
+    sla: { ttft_p90: 20000 }
+
+  - name: agent_40k_200_cache90
+    input_len: 40960
+    output_len: 200
+    cache_hit: 0.90
+    sla: { ttft_mean: 4000, tpot_mean: 20 }
+
+  - name: long_100k_1k_cache90
+    input_len: 102400
+    output_len: 1024
+    cache_hit: 0.90
+    sla: { ttft_mean: 4000, tpot_mean: 20 }
+
+  - name: prod_dataset
+    dataset_path: /path/to/prod_requests.jsonl
+    output_len: 1024
+    cache_hit: 0.0
+    d_feed_cache_hit: 0.0
+    sla: { ttft_mean: 4000, tpot_mean: 20 }
