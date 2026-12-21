@@ -23,6 +23,8 @@ CSV_FIELDS = [
     "failed_requests",
     "error_rate",
     "qps",
+    "goodput_qps",
+    "goodput_pct",
     "send_rps",
     "input_throughput",
     "output_throughput",
@@ -187,14 +189,14 @@ def format_step_line(s: StepSummary) -> str:
     extra = f" | {s.flags}" if s.flags else (f" | {s.sla_violations}" if s.sla_violations else "")
     if s.role == "p":
         return (
-            f"[P rps={s.target_rps}] qps={s.qps:.2f} in_tps={s.input_throughput:.0f} "
+            f"[P rps={s.target_rps}] qps={s.qps:.2f} goodput={s.goodput_pct:.1f}% in_tps={s.input_throughput:.0f} "
             f"ttft(mean={s.ttft_mean:.1f}, p90={s.ttft_p90:.1f}, p99={s.ttft_p99:.1f})ms "
             f"hit={hit_str} err={s.error_rate:.1%} -> {verdict}{extra}"
         )
     run_str = f"{s.server_running_mean:.1f}" if s.server_running_mean is not None else "n/a"
     tag = "D" if s.role == "d" else "SINGLE"
     return (
-        f"[{tag} conc={s.target_concurrency}] qps={s.qps:.2f} out_tps={s.output_throughput:.0f} "
+        f"[{tag} conc={s.target_concurrency}] qps={s.qps:.2f} goodput={s.goodput_pct:.1f}% out_tps={s.output_throughput:.0f} "
         f"ttft(p90={s.ttft_p90:.1f}) tpot(mean={s.tpot_mean:.2f}, p90={s.tpot_p90:.2f}, p99={s.tpot_p99:.2f})ms "
         f"act_conc={s.actual_concurrency:.1f} eff_dec={s.effective_decode_conc:.1f} "
         f"srv_run={run_str} hit={hit_str} -> {verdict}{extra}"

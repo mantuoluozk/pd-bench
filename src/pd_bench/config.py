@@ -227,7 +227,11 @@ def _parse_p_sweep(raw: Dict[str, Any]) -> PSweepConfig:
         num_requests=int(raw["num_requests"]) if raw.get("num_requests") is not None else None,
         max_concurrency=int(raw.get("max_concurrency", 128)),
         trim_warmup_s=float(raw.get("trim_warmup_s", 5.0)),
-        burstiness=float(raw.get("burstiness", 1.0)),
+        burstiness=(
+            float("inf")
+            if str(raw.get("arrival", "")).lower().strip() == "uniform"
+            else (1.0 if str(raw.get("arrival", "")).lower().strip() == "poisson" else float(raw.get("burstiness", 1.0)))
+        ),
         cooldown_s=float(raw.get("cooldown_s", 3.0)),
     )
 

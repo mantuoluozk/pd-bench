@@ -94,6 +94,8 @@ class StepSummary:
     failed_requests: int
     error_rate: float
     qps: float
+    goodput_qps: float
+    goodput_pct: float
     send_rps: float
     input_throughput: float
     output_throughput: float
@@ -186,6 +188,24 @@ def aggregate_step(
     itl = summarize_dist(all_itls)
 
     eff_decode_conc = out_tps * (tpot["mean"] / 1000.0) if tpot["mean"] > 0 else 0.0
+
+    # Per-request Goodput: fraction of requests meeting per-request TTFT / TPOT limits
+    ttft_lim = min(cfg.sla.ttft_ms.values()) if cfg.sla.ttft_ms else None
+    tpot_lim = min(cfg.sla.tpot_ms.values()) if cfg.sla.tpot_ms else None
+    headroom = cfg.sizing.kv_transfer_headroom_ms if role == "p" else 0.0
+    good_count = 0
+    for r in ok_recs:
+        ok_req = True
+        if role in ("p", "single") and ttft_lim is not None:
+            if r.ttft_ms is None or (r.ttft_ms + headroom) > ttft_lim:
+                ok_req = False
+        if role in ("d", "single") and tpot_lim is not None:
+            if r.tpot_ms is None or r.tpot_ms > tpot_lim:
+                ok_req = False
+        if ok_req:
+            good_count += 1
+    goodput_pct = (good_count / total) * 100.0 if total > 0 else 0.0
+    goodput_qps = good_count / win_dur if win_dur > 0 else 0.0
 
     violations: List[str] = []
     if role == "p":
@@ -290,6 +310,8 @@ def aggregate_step(
         failed_requests=len(fail_recs),
         error_rate=round(err_rate, 4),
         qps=round(qps, 4),
+        goodput_qps=round(goodput_qps, 4),
+        goodput_pct=round(goodput_pct, 2),
         send_rps=round(send_rps, 4),
         input_throughput=round(in_tps, 2),
         output_throughput=round(out_tps, 2),

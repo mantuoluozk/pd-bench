@@ -25,6 +25,8 @@ def _mk_summary(
         failed_requests=0,
         error_rate=0.0,
         qps=qps,
+        goodput_qps=qps if sla_pass else 0.0,
+        goodput_pct=100.0 if sla_pass else 0.0,
         send_rps=rps or qps,
         input_throughput=qps * 1000,
         output_throughput=qps * 100,

@@ -57,3 +57,56 @@ def test_template_overheads_split_pre_and_post():
     pre, post = _template_overheads(_FakeTok())
     assert pre == 4
     assert post == 5
+
+
+def test_vllm_prometheus_metrics_auto_detected():
+    from pd_bench.metrics import MetricsSnapshot, compute_delta
+
+    vllm_before = """
+vllm:num_requests_running{model_name="m"} 12.0
+vllm:num_requests_waiting{model_name="m"} 0.0
+vllm:kv_cache_usage_perc{model_name="m"} 0.45
+vllm:num_preemptions_total{model_name="m"} 1.0
+vllm:prefix_cache_hits_total{model_name="m"} 900.0
+vllm:prefix_cache_queries_total{model_name="m"} 1000.0
+"""
+    vllm_after = """
+vllm:num_requests_running{model_name="m"} 24.0
+vllm:num_requests_waiting{model_name="m"} 2.0
+vllm:kv_cache_usage_perc{model_name="m"} 0.72
+vllm:num_preemptions_total{model_name="m"} 3.0
+vllm:prefix_cache_hits_total{model_name="m"} 1800.0
+vllm:prefix_cache_queries_total{model_name="m"} 2000.0
+"""
+    b = MetricsSnapshot.from_text(vllm_before)
+    a = MetricsSnapshot.from_text(vllm_after)
+    d = compute_delta(b, a, [b, a])
+    assert d.actual_cache_hit_rate == 0.9
+    assert d.peak_running_reqs == 24.0
+    assert d.peak_queue_reqs == 2.0
+    assert d.peak_token_usage == 0.72
+    assert d.delta_retracted_total == 2.0
+
+
+def test_goodput_and_uniform_arrival_config(tmp_path):
+    from pd_bench.config import load_config
+
+    f = tmp_path / "u.yaml"
+    f.write_text(
+        "endpoints:\n  router: http://127.0.0.1:30000\nallow_fake_prompt: true\n"
+        "sla: { ttft_mean: 200 }\nsweep:\n  p:\n    arrival: uniform\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(f)
+    import math
+    assert math.isinf(cfg.sweep.p.burstiness)
+
+    recs = [
+        RequestRecord(0, 0.0, 0.1, 0.12, 100, 100, 1, 1, 0, 100.0, None, 120.0, success=True),
+        RequestRecord(1, 0.5, 0.65, 0.68, 100, 100, 1, 1, 0, 150.0, None, 180.0, success=True),
+        RequestRecord(2, 1.0, 1.35, 1.38, 100, 100, 1, 1, 0, 350.0, None, 380.0, success=True),
+        RequestRecord(3, 1.5, 1.65, 1.68, 100, 100, 1, 1, 0, 150.0, None, 180.0, success=True),
+    ]
+    s = aggregate_step("p", recs, target_rps=2.0, target_concurrency=16, cfg=cfg, send_duration_s=2.0)
+    assert s.goodput_pct == 75.0
+    assert s.goodput_qps > 0

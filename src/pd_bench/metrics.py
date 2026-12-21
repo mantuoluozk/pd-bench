@@ -17,6 +17,7 @@ _SAMPLE_RE = re.compile(
 )
 _LABEL_RE = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"\\])*)"')
 
+# SGLang Prometheus metrics
 CACHED_TOKENS_METRIC = "sglang:cached_tokens_total"
 PROMPT_TOKENS_METRIC = "sglang:prompt_tokens_total"
 RUNNING_REQS_METRIC = "sglang:num_running_reqs"
@@ -32,6 +33,14 @@ DECODE_TRANSFER_METRIC = "sglang:num_decode_transfer_queue_reqs"
 BOOTSTRAP_FAILED_METRIC = "sglang:num_bootstrap_failed_reqs_total"
 TRANSFER_FAILED_METRIC = "sglang:num_transfer_failed_reqs_total"
 PREFILL_RETRIES_METRIC = "sglang:num_prefill_retries_total"
+
+# vLLM Prometheus metrics (v0 & v1 engine naming)
+VLLM_CACHED_METRICS = ("vllm:prefix_cache_hits_total", "vllm:gpu_prefix_cache_hits_total")
+VLLM_PROMPT_METRICS = ("vllm:prefix_cache_queries_total", "vllm:gpu_prefix_cache_queries_total")
+VLLM_RUNNING_METRICS = ("vllm:num_requests_running",)
+VLLM_QUEUE_METRICS = ("vllm:num_requests_waiting",)
+VLLM_USAGE_METRICS = ("vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc")
+VLLM_PREEMPT_METRICS = ("vllm:num_preemptions_total",)
 
 
 @dataclass
@@ -103,6 +112,26 @@ class MetricsSnapshot:
     @classmethod
     def from_text(cls, text: str, engine_type: Optional[str] = None) -> "MetricsSnapshot":
         s = parse_prometheus_text(text)
+
+        def _first(names: Tuple[str, ...], eng: Optional[str] = None) -> Optional[float]:
+            for n in names:
+                v = sum_metric(s, n, eng)
+                if v is not None:
+                    return v
+            return None
+
+        is_vllm = any(x.name.startswith("vllm:") for x in s) and not any(
+            x.name.startswith("sglang:") for x in s
+        )
+        if is_vllm:
+            return cls(
+                cached_tokens=_first(VLLM_CACHED_METRICS),
+                prompt_tokens=_first(VLLM_PROMPT_METRICS),
+                running_reqs=_first(VLLM_RUNNING_METRICS),
+                queue_reqs=_first(VLLM_QUEUE_METRICS),
+                token_usage=_first(VLLM_USAGE_METRICS),
+                retracted_total=_first(VLLM_PREEMPT_METRICS),
+            )
         return cls(
             cached_tokens=sum_metric(s, CACHED_TOKENS_METRIC, engine_type),
             prompt_tokens=sum_metric(s, PROMPT_TOKENS_METRIC, engine_type),

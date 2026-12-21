@@ -2,11 +2,11 @@
 
 # pd-bench
 
-**面向 SGLang 的单机 Prefill/Decode（PD）分离压测与配比估算工具。**
+**面向 SGLang 与 vLLM 的单机 Prefill/Decode（PD）分离压测与配比估算工具。**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![SGLang](https://img.shields.io/badge/SGLang-0.5.18-orange)
+![Engines](https://img.shields.io/badge/Engines-SGLang%20%7C%20vLLM-orange)
 ![CI](https://github.com/mantuoluozk/pd-bench/actions/workflows/ci.yml/badge.svg)
 
 [English](README.md) | **简体中文**
@@ -26,7 +26,8 @@
   3. **D（稳态并发）**：闭环多波次压测（默认 `max(4 × conc, 36)` 条请求），全部 PASS 时自动向高并发扩点至 `max_running_requests`，剔除前 20% 预热请求并对齐 Prometheus 窗口。
 - **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
-- **灵活 SLA 与离线重算**：按场景配置所需指标（如 `ttft_p90`、`ttft_mean`、`tpot_mean`）。每次运行保存逐请求记录 `raw/*.jsonl` 与 Prometheus 差值 `*.meta.json`，调整 SLA 时可直接离线重算。
+- **灵活 SLA、Goodput 与离线重算**：按场景配置所需指标（如 `ttft_p90`、`ttft_mean`、`tpot_mean`），自动统计逐请求达标率 **Goodput（`goodput_pct` / `goodput_qps`）**。保存 `raw/*.jsonl` 与 `*.meta.json`，调整 SLA 时可直接离线重算。
+- **兼容 SGLang 与 vLLM**：基于标准 `/v1/chat/completions` 接口，自动识别 `sglang:*` 与 `vllm:*` Prometheus 指标（含 vLLM 队列、KV 使用率、抢占重算与前缀缓存命中率）。
 - **零依赖可视化**：默认输出 `.svg` 曲线图，安装 `matplotlib` 后同步输出 `.png`。
 
 ```text
@@ -165,6 +166,7 @@ cache_hit_tol: 0.02               # 允许命中率偏差（±2%）
 discount: 0.90                    # 多机 PD 估算保守系数
 sweep:
   p:
+    arrival: poisson              # poisson（泊松到达，模拟线上波动）| uniform（匀速到达，适合基准演示）
     probe_concurrency: [4, 8, 16, 32]
     rps: [2.75, 3.0, 3.25, 3.5]   # 显式指定则跳过阶段 1 并发探路
   d:

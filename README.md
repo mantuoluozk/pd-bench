@@ -2,11 +2,11 @@
 
 # pd-bench
 
-**Single-node Prefill/Decode (PD) disaggregation benchmarking and ratio sizing for SGLang.**
+**Single-node Prefill/Decode (PD) disaggregation benchmarking and ratio sizing for SGLang & vLLM.**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![SGLang](https://img.shields.io/badge/SGLang-0.5.18-orange)
+![Engines](https://img.shields.io/badge/Engines-SGLang%20%7C%20vLLM-orange)
 ![CI](https://github.com/mantuoluozk/pd-bench/actions/workflows/ci.yml/badge.svg)
 
 **English** | [简体中文](README_zh.md)
@@ -26,7 +26,8 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
   3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(4 × conc, 36)` requests), auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
-- **Flexible SLA & offline re-scoring**: Define only the metrics required by each scenario (e.g. `ttft_p90`, `ttft_mean`, `tpot_mean`). Raw per-request records (`raw/*.jsonl`) and Prometheus deltas (`*.meta.json`) are saved for offline SLA re-evaluation.
+- **Flexible SLA, Goodput & offline re-scoring**: Define only the metrics required by each scenario (e.g. `ttft_p90`, `ttft_mean`, `tpot_mean`), with per-request **Goodput (`goodput_pct` / `goodput_qps`)** reported automatically. Raw per-request records (`raw/*.jsonl`) and Prometheus deltas (`*.meta.json`) are saved for offline re-evaluation.
+- **SGLang & vLLM compatible**: Standard `/v1/chat/completions` traffic with automatic Prometheus detection for both `sglang:*` and `vllm:*` metrics.
 - **Zero-dependency charts**: Generates self-contained `.svg` curves automatically (plus `.png` when `matplotlib` is installed).
 
 ```text
@@ -165,6 +166,7 @@ cache_hit_tol: 0.02               # allowed hit-rate drift (±2%)
 discount: 0.90                    # conservative factor for multi-node PD sizing
 sweep:
   p:
+    arrival: poisson              # poisson (realistic jitter) | uniform (smooth baseline demo)
     probe_concurrency: [4, 8, 16, 32]
     rps: [2.75, 3.0, 3.25, 3.5]   # explicit RPS list skips Stage-1 probe
   d:
