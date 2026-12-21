@@ -64,6 +64,8 @@ def pick_best_row(
         if qps <= 0:
             continue
         stats = _row_stats(row, prefix)
+        if any(m not in stats for m in rules):
+            continue
         ok, _ = evaluate_sla(stats, rules, headroom_ms=headroom_ms)
         if ok:
             passing.append(row)

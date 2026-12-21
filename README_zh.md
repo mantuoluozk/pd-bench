@@ -11,7 +11,7 @@
 
 [English](README.md) | **简体中文**
 
-一份精简 YAML，一条命令完成单机 P/D 摸底、有效性校验、最优 `xPyD` 配比计算、吞吐预估与 SVG 曲线输出。
+一份精简 YAML，一条命令完成单机 P/D 摸底、有效性校验、推荐联测 `xPyD` 配比估算、吞吐预估与 SVG 曲线输出。
 
 </div>
 
@@ -100,26 +100,26 @@ results/long_100k_1k_cache90/
 --> Derived Stage-2 RPS list from peak QPS 3.50: [2.0, 2.5, 2.75, 3.25, 3.5, 4.0]
 
 === D Steady-State Concurrency Sweep ([16, 32, 48, 64, 96]) ===
-  [D conc=64 |  12.0s] 14/192 inflight=64 err=0 qps=1.03 out=1052t/s tpot=17.1ms run=64 q=0 kv=74%
-[D conc=64] qps=1.03 out_tps=1052 ttft(p90=3100.0) tpot(mean=17.10, p90=21.16, p99=47.63)ms -> PASS
+  [D conc=48 |  12.0s] 16/192 inflight=48 err=0 qps=1.78 out=1821t/s tpot=17.6ms run=48 q=0 kv=12%
+[D conc=48] qps=1.78 goodput=77.9% out_tps=1821 ttft(p90=3408.6) tpot(mean=17.64, p90=21.15, p99=24.09)ms -> PASS
 
 === PD Ratio & Throughput Estimate (long_100k_1k_cache90) ===
-1P best valid PASS: 3.480 QPS (355,900 tok/s) | mean=2475.2ms, p90=3023.4ms, p99=3389.4ms
-1D best valid PASS: 1.030 QPS (1,052 tok/s)   | mean=17.10ms,  p90=21.16ms,  p99=47.63ms
+1P best valid PASS: 3.632 QPS (371,974 tok/s) | mean=2581.4ms, p90=3028.7ms, p99=3339.7ms
+1D best valid PASS: 1.778 QPS (1,821 tok/s)   | mean=17.64ms,  p90=21.15ms,  p99=24.09ms
 --------------------------------------------------------------------------------------------
 Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
-*1P3D        32   D+11%    2.78 / 3.09         88.8 / 98.7          8,988
- 3P10D      104   D+1%     9.27 / 10.30        91.1 / 101.2         9,218
- 2P7D        72   P+4%     6.26 / 6.96         88.9 / 98.8          8,998
+*1P2D        24   D+2%     3.20 / 3.56        136.5 / 151.7        13,791
+ 4P9D       104   P+9%    13.08 / 14.53       128.8 / 143.1        13,005
+ 3P7D        80   P+12%    9.81 / 10.90       125.5 / 139.5        12,680
 ```
 
 ---
 
 ## 实测示例（100K / 1K，90% 前缀缓存）
 
-基于单机 8 卡 SGLang `0.5.18` PD 分离环境实测（`ttft_mean <= 4000ms`、`tpot_mean <= 20ms`、P 实测命中 `0.900`、D 喂料命中 `0.990`、错误率 `0.0%`）：
+基于单机 8 卡 SGLang `0.5.18` PD 分离单测推算（非 24 卡多机联测结果）（`ttft_mean <= 4000ms`、`tpot_mean <= 20ms`、P 实测命中 `0.900`、D 喂料命中 `0.990`、错误率 `0.0%`）：
 
-| 指标 | 1P 最高有效 PASS | 1D 最高有效 PASS | 推荐配比 | 单卡 Output tok/s（保守 / 上限） | 单卡 Total tok/s（保守） |
+| 指标 | 1P 最高有效 PASS | 1D 最高有效 PASS | 推荐联测配比 | 单卡 Output tok/s（保守 / 上限） | 单卡 Total tok/s（保守） |
 | :--- | ---: | ---: | :--- | ---: | ---: |
 | **结果** | **3.632 QPS**（`371,974 tok/s`，`ttft_mean=2581ms`） | **1.778 QPS**（`1,821 tok/s`，`tpot_mean=17.64ms`） | **`1P2D`（24 卡，D 余量 +2%）** | **`136.5 / 151.7`** | **`13,791`** |
 

@@ -71,8 +71,11 @@ def evaluate_sla(
     """Evaluate ONLY the metrics specified in rules (e.g. mean only, p90 only, or multiple)."""
     violations: List[str] = []
     for metric, limit in rules.items():
-        actual = stats.get(metric, 0.0) + headroom_ms
         key = f"{label_prefix}{metric}" if label_prefix else metric
+        if metric not in stats:
+            violations.append(f"{key}: missing metric")
+            continue
+        actual = stats[metric] + headroom_ms
         if actual > limit:
             if headroom_ms > 0:
                 violations.append(

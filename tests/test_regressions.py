@@ -227,3 +227,19 @@ def test_sizing_report_notes_include_transfer_queue_and_kv_usage():
     joined = " ".join(res.notes)
     assert "decode_transfer_queue=14" in joined
     assert "96%" in joined
+
+
+def test_offline_csv_missing_required_sla_column_never_passes():
+    """Regression: CSV row missing e.g. tpot_p99 must be skipped as unverified, never treated as 0."""
+    from pd_bench.calculator import pick_best_row
+    from pd_bench.stats import evaluate_sla
+
+    ok, viol = evaluate_sla({"mean": 15.0}, {"p99": 30.0}, label_prefix="tpot_")
+    assert ok is False and "missing metric" in viol[0]
+
+    rows = [
+        {"qps": "2.0", "tpot_mean": "15.0", "valid": "True"},  # missing tpot_p99 -> unverified
+        {"qps": "1.5", "tpot_mean": "16.0", "tpot_p99": "25.0", "valid": "True"},
+    ]
+    best, _ = pick_best_row(rows, "d", {"p99": 30.0})
+    assert best is not None and best["qps"] == "1.5"
