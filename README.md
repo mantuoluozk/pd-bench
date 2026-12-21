@@ -44,7 +44,7 @@ git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
 ```
 
-Inside an SGLang container, `aiohttp`, `PyYAML`, and `transformers` are normally pre-installed—run directly with `PYTHONPATH=src python3 -m pd_bench -c my_model.yaml`, or optionally run `pip install -e .` to register the `pd-bench` command. On a bare machine without those packages, run `pip install -e ".[tokenizer]"`. Add `plot` / `dev` for PNG charts and `pytest`.
+Inside an SGLang container, `aiohttp`, `PyYAML`, and `transformers` are normally pre-installed—no installation is required. (On a bare machine without them, run `pip install -e ".[tokenizer]"`; add `plot` / `dev` for PNG charts and `pytest`.)
 
 ### 2. Config (`my_model.yaml`)
 
@@ -70,13 +70,13 @@ See [`configs/suite_example.yaml`](configs/suite_example.yaml) for a multi-scena
 
 ```bash
 cd pd-bench
-PYTHONPATH=src python3 -m pd_bench -c my_model.yaml
+python3 run.py -c configs/quickstart.yaml
 ```
 
 For multi-scenario YAML files, select a scenario with `-s`:
 
 ```bash
-pd-bench -c configs/suite_example.yaml -s long_100k_1k_cache90
+python3 run.py -c configs/suite_example.yaml -s long_100k_1k_cache90
 ```
 
 Outputs are saved under `results/<scenario>/`:
@@ -118,13 +118,13 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 | Command | Purpose |
 | :--- | :--- |
-| `pd-bench -c suite.yaml --list` | List scenarios defined in a YAML file |
-| `pd-bench -c my.yaml --only check` | Run preflight health and server-flag checks only |
-| `pd-bench -c my.yaml --only p` / `d` / `single` | Run a single stage |
-| `pd-bench -c my.yaml --only calc --raw` | Re-evaluate SLA from `raw/*.jsonl` and `*.meta.json` |
-| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | Compute ratios offline from existing CSV files |
+| `python3 run.py -c configs/suite_example.yaml --list` | List scenarios defined in a YAML file |
+| `python3 run.py -c my.yaml --only check` | Run preflight health and server-flag checks only |
+| `python3 run.py -c my.yaml --only p` / `d` / `single` | Run a single stage |
+| `python3 run.py -c my.yaml --only calc --raw` | Re-evaluate SLA from `raw/*.jsonl` and `*.meta.json` |
+| `python3 run.py -c my.yaml --only calc --p p.csv --d d.csv` | Compute ratios offline from existing CSV files |
 
-> **Uncached scenarios (`cache_hit: 0.0`)**: P runs with `--disable-radix-cache` during the P test. For the D test, restart P without `--disable-radix-cache` so it can serve the `99%` cache-hit feed. `pd-bench` detects this state automatically and prints the next command after P finishes.
+> **Uncached scenarios (`cache_hit: 0.0`)**: P runs with `--disable-radix-cache` during the P test. For the D test, restart P without `--disable-radix-cache` so it can serve the `99%` cache-hit feed. `run.py` detects this state automatically and prints the next command after P finishes.
 
 ---
 

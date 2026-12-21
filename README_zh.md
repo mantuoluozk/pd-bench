@@ -44,7 +44,7 @@ git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
 ```
 
-SGLang 容器内通常已预装 `aiohttp`、`PyYAML` 和 `transformers`，可直接运行 `PYTHONPATH=src python3 -m pd_bench -c my_model.yaml`；若想注册全局 `pd-bench` 命令，可选执行 `pip install -e .`。独立裸机客户端未预装依赖时，执行 `pip install -e ".[tokenizer]"`。需要 PNG 图表或跑测试时可加 `plot` / `dev`。
+SGLang 容器内通常已预装 `aiohttp`、`PyYAML` 和 `transformers`，无需任何安装即可直接运行。（若在未预装依赖的独立裸机客户端上运行，执行 `pip install -e ".[tokenizer]"`；需要 PNG 图表或跑测试可加 `plot` / `dev`。）
 
 ### 2. 配置（`my_model.yaml`）
 
@@ -70,13 +70,13 @@ scenarios:
 
 ```bash
 cd pd-bench
-PYTHONPATH=src python3 -m pd_bench -c my_model.yaml
+python3 run.py -c configs/quickstart.yaml
 ```
 
 多场景配置通过 `-s` 指定场景名：
 
 ```bash
-pd-bench -c configs/suite_example.yaml -s long_100k_1k_cache90
+python3 run.py -c configs/suite_example.yaml -s long_100k_1k_cache90
 ```
 
 结果输出在 `results/<scenario>/`：
@@ -118,11 +118,11 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 | 命令 | 用途 |
 | :--- | :--- |
-| `pd-bench -c suite.yaml --list` | 列出配置文件中的全部场景 |
-| `pd-bench -c my.yaml --only check` | 仅执行连通性与服务端参数检查 |
-| `pd-bench -c my.yaml --only p` / `d` / `single` | 单独运行某一阶段 |
-| `pd-bench -c my.yaml --only calc --raw` | 变更 SLA 后基于 `raw/*.jsonl` 与 `*.meta.json` 离线重算 |
-| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | 基于已有 CSV 离线计算配比并出图 |
+| `python3 run.py -c configs/suite_example.yaml --list` | 列出配置文件中的全部场景 |
+| `python3 run.py -c my.yaml --only check` | 仅执行连通性与服务端参数检查 |
+| `python3 run.py -c my.yaml --only p` / `d` / `single` | 单独运行某一阶段 |
+| `python3 run.py -c my.yaml --only calc --raw` | 变更 SLA 后基于 `raw/*.jsonl` 与 `*.meta.json` 离线重算 |
+| `python3 run.py -c my.yaml --only calc --p p.csv --d d.csv` | 基于已有 CSV 离线计算配比并出图 |
 
 > **无缓存场景（`cache_hit: 0.0`）**：P 阶段需开启 `--disable-radix-cache`；D 阶段需重启 P 端并移除 `--disable-radix-cache` 以提供 `99%` 命中喂料。工具会在 P 阶段结束后自动检测并提示后续命令。
 
