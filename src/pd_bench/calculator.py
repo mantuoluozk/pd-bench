@@ -260,6 +260,23 @@ def compute_sizing(
             f"which is {((d_interp / d_qps) - 1) * 100:.0f}% above the best measured PASS point ({d_qps:.2f} QPS). "
             "Consider testing finer D concurrencies around that point."
         )
+    max_xfer_q = max((_to_float(r.get("decode_transfer_peak"), 0.0) for r in d_rows), default=0.0)
+    if max_xfer_q >= 4:
+        notes.append(
+            f"Observed D-side KV transfer queue buildup (peak decode_transfer_queue={int(max_xfer_q)}). "
+            "Check P->D RoCE/RDMA bandwidth, QoS, or transfer concurrency tuning."
+        )
+    max_prealloc_q = max((_to_float(r.get("decode_prealloc_peak"), 0.0) for r in d_rows), default=0.0)
+    if max_prealloc_q >= 4:
+        notes.append(
+            f"Observed D-side KV prealloc queue buildup (peak decode_prealloc_queue={int(max_prealloc_q)}). "
+            "Consider increasing D KV memory headroom or reducing max concurrency."
+        )
+    max_kv_usage = max((_to_float(r.get("server_token_usage_peak"), 0.0) for r in d_rows), default=0.0)
+    if max_kv_usage >= 0.95:
+        notes.append(
+            f"Peak D-side KV token usage reached {max_kv_usage:.0%}; near retraction threshold."
+        )
     if cfg.sizing.kv_transfer_headroom_ms > 0:
         notes.append(
             f"Included {cfg.sizing.kv_transfer_headroom_ms:.0f}ms TTFT headroom for real-cluster KV transfer."

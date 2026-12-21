@@ -209,3 +209,21 @@ def test_conc_expansion_skips_past_invalid_higher_point():
     ]
     nxt, _ = next_boundary_conc(s, max_conc=256)
     assert nxt == 48
+
+
+def test_sizing_report_notes_include_transfer_queue_and_kv_usage():
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        gpus_per_node=GpusConfig(p=8, d=8),
+        workload=WorkloadConfig(input_len=102400, output_len=1024, p_cache_hit=0.90, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"mean": 4000.0}, tpot_ms={"mean": 20.0}),
+    )
+    p_rows = [{"qps": "3.63", "input_throughput": "371974", "ttft_mean": "2581", "valid": "True"}]
+    d_rows = [{
+        "concurrency": "48", "qps": "1.78", "output_throughput": "1821", "tpot_mean": "17.64",
+        "decode_transfer_peak": "14", "server_token_usage_peak": "0.96", "valid": "True",
+    }]
+    res = compute_sizing(p_rows, d_rows, cfg)
+    joined = " ".join(res.notes)
+    assert "decode_transfer_queue=14" in joined
+    assert "96%" in joined

@@ -321,8 +321,16 @@ async def _run_p_stage(
             await asyncio.sleep(cfg.sweep.p.cooldown_s)
         return s
 
+    fail_streak = 0
     for rps in rps_list:
-        await _exec_rps(rps)
+        s = await _exec_rps(rps)
+        if s.valid and not s.sla_pass:
+            fail_streak += 1
+            if fail_streak >= 2 and any(x.valid and x.sla_pass for x in summaries):
+                print(f"[STOP] Early stop P sweep after {fail_streak} consecutive valid FAILs (avoiding overload).")
+                break
+        elif s.valid and s.sla_pass:
+            fail_streak = 0
 
     # Auto-expand or bisect if the initial RPS sweep did not bracket the SLA boundary.
     extra = 0
@@ -399,8 +407,16 @@ async def _run_conc_stage(
             await asyncio.sleep(sw.cooldown_s)
         return s
 
+    fail_streak = 0
     for conc in sw.concurrency:
-        await _exec_conc(conc)
+        s = await _exec_conc(conc)
+        if s.valid and not s.sla_pass:
+            fail_streak += 1
+            if fail_streak >= 2 and any(x.valid and x.sla_pass for x in summaries):
+                print(f"[STOP] Early stop {role.upper()} sweep after {fail_streak} consecutive valid FAILs (avoiding overload).")
+                break
+        elif s.valid and s.sla_pass:
+            fail_streak = 0
 
     max_conc = server_max_running if server_max_running else max(sw.concurrency) * 4
     extra = 0
