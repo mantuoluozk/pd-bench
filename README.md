@@ -115,6 +115,19 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 ---
 
+## Real Benchmark Example (100K / 1K, 90% Prefix Cache)
+
+Measured on an 8×GPU-per-node disaggregated SGLang `0.5.18` setup (`ttft_mean <= 4000ms`, `tpot_mean <= 20ms`, `hit=0.900` on P, `hit=0.990` feed on D, `err=0.0%`):
+
+| Metric | 1P Best Valid PASS | 1D Best Valid PASS | Recommended Ratio | Output tok/s/GPU (Cons. / Ceil.) | Total tok/s/GPU (Cons.) |
+| :--- | ---: | ---: | :--- | ---: | ---: |
+| **Result** | **3.632 QPS** (`371,974 tok/s`, `ttft_mean=2581ms`) | **1.778 QPS** (`1,821 tok/s`, `tpot_mean=17.64ms`) | **`1P2D` (24 GPUs, D +2%)** | **`136.5 / 151.7`** | **`13,791`** |
+
+<p align="center">
+  <img src="docs/examples/p_ttft_vs_rps.svg" width="49%" alt="P-node TTFT vs Target RPS" />
+  <img src="docs/examples/d_tpot_vs_conc.svg" width="49%" alt="D-node TPOT vs Concurrency" />
+</p>
+
 ## Optional Flags
 
 | Command | Purpose |

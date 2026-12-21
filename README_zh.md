@@ -115,6 +115,19 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 ---
 
+## 实测示例（100K / 1K，90% 前缀缓存）
+
+基于单机 8 卡 SGLang `0.5.18` PD 分离环境实测（`ttft_mean <= 4000ms`、`tpot_mean <= 20ms`、P 实测命中 `0.900`、D 喂料命中 `0.990`、错误率 `0.0%`）：
+
+| 指标 | 1P 最高有效 PASS | 1D 最高有效 PASS | 推荐配比 | 单卡 Output tok/s（保守 / 上限） | 单卡 Total tok/s（保守） |
+| :--- | ---: | ---: | :--- | ---: | ---: |
+| **结果** | **3.632 QPS**（`371,974 tok/s`，`ttft_mean=2581ms`） | **1.778 QPS**（`1,821 tok/s`，`tpot_mean=17.64ms`） | **`1P2D`（24 卡，D 余量 +2%）** | **`136.5 / 151.7`** | **`13,791`** |
+
+<p align="center">
+  <img src="docs/examples/p_ttft_vs_rps.svg" width="49%" alt="P 端 TTFT 随目标 RPS 变化曲线" />
+  <img src="docs/examples/d_tpot_vs_conc.svg" width="49%" alt="D 端 TPOT 随并发变化曲线" />
+</p>
+
 ## 可选参数
 
 | 命令 | 用途 |

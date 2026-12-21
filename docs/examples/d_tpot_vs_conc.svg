@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="460" viewBox="0 0 820 460" font-family="ui-sans-serif, -apple-system, Segoe UI, sans-serif">
+<rect width="820" height="460" fill="#ffffff"/>
+<text x="410.0" y="30" text-anchor="middle" font-size="16" font-weight="600" fill="#111827">[long_100k_1k_cache90] D TPOT vs Concurrency</text>
+<line x1="78" y1="398.0" x2="788" y2="398.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="402.0" text-anchor="end" font-size="11" fill="#4b5563">11.2</text>
+<line x1="78.0" y1="54" x2="78.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="78.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">13.44</text>
+<line x1="78" y1="329.2" x2="788" y2="329.2" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="333.2" text-anchor="end" font-size="11" fill="#4b5563">18.8</text>
+<line x1="220.0" y1="54" x2="220.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="220.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">31.23</text>
+<line x1="78" y1="260.4" x2="788" y2="260.4" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="264.4" text-anchor="end" font-size="11" fill="#4b5563">26.4</text>
+<line x1="362.0" y1="54" x2="362.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="362.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">49.02</text>
+<line x1="78" y1="191.6" x2="788" y2="191.6" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="195.6" text-anchor="end" font-size="11" fill="#4b5563">34.0</text>
+<line x1="504.0" y1="54" x2="504.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="504.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">66.82</text>
+<line x1="78" y1="122.8" x2="788" y2="122.8" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="126.8" text-anchor="end" font-size="11" fill="#4b5563">41.6</text>
+<line x1="646.0" y1="54" x2="646.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="646.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">84.61</text>
+<line x1="78" y1="54.0" x2="788" y2="54.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="68" y="58.0" text-anchor="end" font-size="11" fill="#4b5563">49.2</text>
+<line x1="788.0" y1="54" x2="788.0" y2="398" stroke="#f3f4f6" stroke-width="1"/>
+<text x="788.0" y="418" text-anchor="middle" font-size="11" fill="#4b5563">102.40</text>
+<line x1="78" y1="54" x2="78" y2="398" stroke="#374151" stroke-width="1.2"/>
+<line x1="78" y1="398" x2="788" y2="398" stroke="#374151" stroke-width="1.2"/>
+<text x="433.0" y="444" text-anchor="middle" font-size="12" fill="#111827">Target Concurrency</text>
+<text transform="rotate(-90)" x="-226.0" y="20" text-anchor="middle" font-size="12" fill="#111827">TPOT (ms)</text>
+<line x1="78" y1="318.3" x2="788" y2="318.3" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="782" y="312.3" text-anchor="end" font-size="11" fill="#dc2626">SLA mean &lt;= 20ms</text>
+<path d="M98.4,381.9 L226.1,360.6 L353.8,339.6 L481.5,301.3 L736.9,202.7" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+<circle cx="98.4" cy="381.9" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+<circle cx="226.1" cy="360.6" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+<circle cx="353.8" cy="339.6" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+<circle cx="481.5" cy="301.3" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+<circle cx="736.9" cy="202.7" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+<rect x="88" y="61" width="12" height="4" fill="#2563eb"/>
+<text x="106" y="66" font-size="11" fill="#1f2937">mean</text>
+<path d="M98.4,358.2 L226.1,331.4 L353.8,307.9 L481.5,262.2 L736.9,139.9" fill="none" stroke="#0f766e" stroke-width="2.2"/>
+<circle cx="98.4" cy="358.2" r="4" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>
+<circle cx="226.1" cy="331.4" r="4" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>
+<circle cx="353.8" cy="307.9" r="4" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>
+<circle cx="481.5" cy="262.2" r="4" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>
+<circle cx="736.9" cy="139.9" r="4" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>
+<rect x="208" y="61" width="12" height="4" fill="#0f766e"/>
+<text x="226" y="66" font-size="11" fill="#1f2937">p90</text>
+<path d="M98.4,343.2 L226.1,318.4 L353.8,281.3 L481.5,232.4 L736.9,94.3" fill="none" stroke="#d97706" stroke-width="2.2"/>
+<circle cx="98.4" cy="343.2" r="4" fill="#d97706" stroke="#ffffff" stroke-width="1"/>
+<circle cx="226.1" cy="318.4" r="4" fill="#d97706" stroke="#ffffff" stroke-width="1"/>
+<circle cx="353.8" cy="281.3" r="4" fill="#d97706" stroke="#ffffff" stroke-width="1"/>
+<circle cx="481.5" cy="232.4" r="4" fill="#d97706" stroke="#ffffff" stroke-width="1"/>
+<circle cx="736.9" cy="94.3" r="4" fill="#d97706" stroke="#ffffff" stroke-width="1"/>
+<rect x="328" y="61" width="12" height="4" fill="#d97706"/>
+<text x="346" y="66" font-size="11" fill="#1f2937">p99</text>
+</svg>
