@@ -21,9 +21,9 @@
 
 - **标准 `/v1/chat/completions` 请求链路**：基于本地 `tokenizer_path` 生成连贯英文文本，完整覆盖 chat template 与精确长度校准，贴近真实在线流量。
 - **P 两阶段自动定基线 + D 稳态并发压测**：
-  1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）。
-  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环泊松 RPS 压测，获取 TTFT SLA 基线。
-  3. **D（稳态并发）**：闭环多波次压测（默认 `max(3 × conc, 36)` 条请求），自动剔除前 20% 预热请求并对齐 Prometheus 统计窗口。
+  1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）；若吞吐仍在增长（`> 5%`），自动倍增直到饱和或触及 `max_running_requests`。
+  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环泊松 RPS 压测；若未触达 SLA 边界自动向高/低档扩点，PASS/FAIL 间隔过大时自动二分补测。
+  3. **D（稳态并发）**：闭环多波次压测（默认 `max(3 × conc, 36)` 条请求），全部 PASS 时自动向高并发扩点至 `max_running_requests`，剔除前 20% 预热请求并对齐 Prometheus 窗口。
 - **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
 - **灵活 SLA 与离线重算**：按场景配置所需指标（如 `ttft_p90`、`ttft_mean`、`tpot_mean`）。每次运行保存逐请求记录 `raw/*.jsonl` 与 Prometheus 差值 `*.meta.json`，调整 SLA 时可直接离线重算。
@@ -37,15 +37,14 @@
 
 ## 快速开始
 
-### 1. 安装
+### 1. 拉取代码（SGLang 容器内零安装）
 
 ```bash
 git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
-pip install -e .
 ```
 
-> 在 SGLang 容器内运行通常已预装 `transformers`；若在独立裸机客户端上运行且未安装，再执行 `pip install -e ".[tokenizer]"`。需要 PNG 图表或跑测试时可加 `plot` / `dev`。
+SGLang 容器内通常已预装 `aiohttp`、`PyYAML` 和 `transformers`，可直接运行 `PYTHONPATH=src python3 -m pd_bench -c my_model.yaml`；若想注册全局 `pd-bench` 命令，可选执行 `pip install -e .`。独立裸机客户端未预装依赖时，执行 `pip install -e ".[tokenizer]"`。需要 PNG 图表或跑测试时可加 `plot` / `dev`。
 
 ### 2. 配置（`my_model.yaml`）
 

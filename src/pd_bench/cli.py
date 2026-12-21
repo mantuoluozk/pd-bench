@@ -31,7 +31,7 @@ from .runner import (
     run_p_step,
     warmup_prefix_cache,
 )
-from .stats import aggregate_step
+from .stats import StepSummary, aggregate_step
 
 
 def _timestamp() -> str:
@@ -40,6 +40,14 @@ def _timestamp() -> str:
 
 def _scenario_root(cfg: BenchConfig) -> Path:
     return Path(cfg.output_dir) / cfg.scenario_name
+
+
+def _round_rps(v: float) -> float:
+    if v >= 10:
+        return round(v * 2) / 2.0
+    if v >= 1:
+        return round(v * 4) / 4.0
+    return round(max(0.05, v), 2)
 
 
 def _find_latest_csv(cfg: BenchConfig, role: str) -> Optional[Path]:
@@ -72,7 +80,112 @@ def _print_scenarios(config_path: str) -> int:
     return 0
 
 
-async def _run_check(session: aiohttp.ClientSession, cfg: BenchConfig, role: str) -> tuple[bool, Optional[str], Optional[int], Optional[dict]]:
+def should_continue_p_probe(
+    prev_best_qps: float,
+    cur_summary: StepSummary,
+    next_conc: int,
+    max_probe_conc: int,
+    plateau_ratio: float = 0.05,
+) -> tuple[bool, str]:
+    """Decide whether P Stage-1 concurrency probe should double further."""
+    if cur_summary.successful_requests == 0:
+        return False, "no successful requests"
+    if not cur_summary.valid:
+        return False, f"invalid point ({cur_summary.flags})"
+    if prev_best_qps > 0 and cur_summary.qps <= prev_best_qps * (1.0 + plateau_ratio):
+        gain = ((cur_summary.qps / prev_best_qps) - 1.0) * 100.0
+        return False, f"QPS plateaued ({gain:+.1f}% <= {plateau_ratio*100:.0f}%)"
+    if next_conc > max_probe_conc:
+        return False, f"reached probe concurrency ceiling ({max_probe_conc})"
+    return True, "QPS still scaling"
+
+
+def next_boundary_rps(
+    summaries: List[StepSummary],
+    max_extra_steps: int = 6,
+    extra_used: int = 0,
+) -> tuple[Optional[float], str]:
+    """Auto-expand or bisect P Stage-2 RPS sweep until both PASS and FAIL are bracketed."""
+    valid = [s for s in summaries if s.valid and s.target_rps is not None]
+    if not valid or extra_used >= max_extra_steps:
+        return None, ""
+    tried = {round(float(s.target_rps), 4) for s in summaries if s.target_rps is not None}
+    passing = [s for s in valid if s.sla_pass]
+    failing = [s for s in valid if not s.sla_pass]
+
+    # Case 1: All PASS -> extend upward to find SLA ceiling.
+    if passing and not failing:
+        max_s = max(passing, key=lambda s: float(s.target_rps))
+        if "CLIENT_BOTTLENECK" in max_s.flags:
+            return None, "client send bottleneck reached"
+        sorted_rps = sorted(float(s.target_rps) for s in valid)
+        step = (sorted_rps[-1] - sorted_rps[-2]) if len(sorted_rps) >= 2 else max(0.25, sorted_rps[-1] * 0.2)
+        cand = _round_rps(sorted_rps[-1] + max(0.25, step))
+        if cand <= sorted_rps[-1]:
+            cand = round(sorted_rps[-1] + max(0.1, sorted_rps[-1] * 0.15), 2)
+        if round(cand, 4) in tried:
+            return None, ""
+        return cand, f"all points PASS so far; extending upward to rps={cand:g}"
+
+    # Case 2: All FAIL -> step downward to find a passing point.
+    if failing and not passing:
+        min_rps = min(float(s.target_rps) for s in valid)
+        cand = _round_rps(min_rps * 0.70)
+        if cand >= min_rps or cand <= 0.05 or round(cand, 4) in tried:
+            return None, ""
+        return cand, f"all points FAIL so far; stepping downward to rps={cand:g}"
+
+    # Case 3: Both PASS and FAIL exist -> refine once if the gap is wide (>25%).
+    best_p = max(float(s.target_rps) for s in passing)
+    first_f = min((float(s.target_rps) for s in failing if float(s.target_rps) > best_p), default=None)
+    if first_f is not None and (first_f - best_p) / max(1e-6, best_p) > 0.25:
+        mid = _round_rps((best_p + first_f) / 2.0)
+        if best_p < mid < first_f and round(mid, 4) not in tried:
+            return mid, f"refining wide PASS/FAIL gap ({best_p:g}..{first_f:g}) at midpoint rps={mid:g}"
+
+    return None, ""
+
+
+def next_boundary_conc(
+    summaries: List[StepSummary],
+    max_conc: int,
+    max_extra_steps: int = 4,
+    extra_used: int = 0,
+) -> tuple[Optional[int], str]:
+    """Auto-expand D/single concurrency sweep if all points still PASS or all FAIL."""
+    valid = [s for s in summaries if s.valid]
+    if not valid or extra_used >= max_extra_steps:
+        return None, ""
+    tried = {s.target_concurrency for s in summaries}
+    passing = [s for s in valid if s.sla_pass]
+    failing = [s for s in valid if not s.sla_pass]
+
+    if passing and not failing:
+        cur_max = max(s.target_concurrency for s in valid)
+        if cur_max >= max_conc:
+            return None, f"reached server max_running_requests ceiling ({max_conc})"
+        sorted_c = sorted(s.target_concurrency for s in valid)
+        step = (sorted_c[-1] - sorted_c[-2]) if len(sorted_c) >= 2 else max(8, cur_max // 2)
+        cand = min(max_conc, cur_max + max(8, step))
+        if cand in tried or cand <= cur_max:
+            return None, ""
+        return cand, f"all points PASS so far; extending upward to conc={cand}"
+
+    if failing and not passing:
+        cur_min = min(s.target_concurrency for s in valid)
+        cand = max(1, cur_min // 2)
+        if cand in tried or cand >= cur_min:
+            return None, ""
+        return cand, f"all points FAIL so far; stepping downward to conc={cand}"
+
+    return None, ""
+
+
+async def _run_check(
+    session: aiohttp.ClientSession,
+    cfg: BenchConfig,
+    role: str,
+) -> tuple[bool, Optional[str], Optional[int], Optional[dict]]:
     pf = await run_preflight(session, cfg, role=role)
     print(f"\n=== Preflight [{cfg.scenario_name} | role={role}] ===")
     print(f"Router: {cfg.endpoints.router} | Model: {pf.model_id or '(auto)'}")
@@ -111,9 +224,18 @@ async def _run_p_stage(
     req_offset = 0
     rps_list = cfg.sweep.p.rps
     if not rps_list:
-        print(f"\n=== Stage 1: P Concurrency Probe ({cfg.sweep.p.probe_concurrency}) ===")
+        probe_concs = list(cfg.sweep.p.probe_concurrency)
+        max_probe_conc = min(server_max_running, 256) if server_max_running else 256
+        print(f"\n=== Stage 1: P Concurrency Probe (auto-expand up to {max_probe_conc}) ===")
         probe_qps: List[float] = []
-        for conc in cfg.sweep.p.probe_concurrency:
+        best_qps = 0.0
+        idx = 0
+        while idx < len(probe_concs):
+            conc = probe_concs[idx]
+            idx += 1
+            if conc > max_probe_conc:
+                print(f"[STOP] Skipping conc={conc} (> ceiling {max_probe_conc}).")
+                break
             probe_reqs = max(conc * cfg.sweep.p.probe_requests_factor, conc)
             print(f"--> Probing P concurrency={conc} ({probe_reqs} reqs) ...")
             summary, recs, _ = await run_closed_loop_step(
@@ -128,17 +250,35 @@ async def _run_p_stage(
                 trim_warmup_frac_override=0.0,
             )
             req_offset += len(recs) + 1
-            print(f"    conc={conc} -> qps={summary.qps:.2f}, in_tps={summary.input_throughput:.0f}, ttft_mean={summary.ttft_mean:.0f}ms, ttft_p90={summary.ttft_p90:.0f}ms")
+            print(
+                f"    conc={conc} -> qps={summary.qps:.2f}, in_tps={summary.input_throughput:.0f}, "
+                f"ttft_mean={summary.ttft_mean:.0f}ms, ttft_p90={summary.ttft_p90:.0f}ms"
+            )
             if summary.successful_requests > 0:
                 probe_qps.append(summary.qps)
+            prev_best = best_qps
+            if summary.qps > best_qps:
+                best_qps = summary.qps
+            # Auto-double if user's initial list ends while QPS is still growing!
+            if idx == len(probe_concs):
+                next_c = conc * 2
+                keep_going, reason = should_continue_p_probe(prev_best, summary, next_c, max_probe_conc)
+                if keep_going:
+                    print(f"[AUTO] {reason}; extending probe to conc={next_c}")
+                    probe_concs.append(next_c)
+                else:
+                    print(f"[STOP] Probe ended: {reason}")
         rps_list = derive_rps_sweep(probe_qps, points=cfg.sweep.p.rps_points)
-        print(f"--> Derived Stage-2 RPS list from peak QPS {max(probe_qps, default=0.0):.2f}: {rps_list}")
+        print(f"--> Derived Stage-2 RPS list from peak QPS {best_qps:.2f}: {rps_list}")
 
     print(f"\n=== Stage 2: P RPS Baseline Sweep ({rps_list}) ===")
-    for rps in rps_list:
+    summaries: List[StepSummary] = []
+
+    async def _exec_rps(rps: float) -> StepSummary:
+        nonlocal req_offset
         raw_path = raw_dir / f"p_rps{rps:g}.jsonl"
         print(f"\n--> P step: target_rps={rps:g}")
-        summary, records, delta = await run_p_step(
+        s, records, delta = await run_p_step(
             session, cfg, builder,
             target_rps=rps,
             req_offset=req_offset,
@@ -149,10 +289,27 @@ async def _run_p_stage(
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
         write_step_meta(raw_path, delta, server_max_running, None, builder.effective_hit_rate)
-        append_summary_csv(csv_path, summary)
-        print(format_step_line(summary))
+        append_summary_csv(csv_path, s)
+        print(format_step_line(s))
+        summaries.append(s)
         if cfg.sweep.p.cooldown_s > 0:
             await asyncio.sleep(cfg.sweep.p.cooldown_s)
+        return s
+
+    for rps in rps_list:
+        await _exec_rps(rps)
+
+    # Auto-expand or bisect if the initial RPS sweep did not bracket the SLA boundary.
+    extra = 0
+    while True:
+        next_rps, reason = next_boundary_rps(summaries, max_extra_steps=6, extra_used=extra)
+        if next_rps is None:
+            if reason:
+                print(f"[STOP] Auto-expansion stopped: {reason}")
+            break
+        print(f"\n[AUTO] {reason}")
+        await _exec_rps(next_rps)
+        extra += 1
 
     rows = load_csv_rows(csv_path)
     plots = plot_role_rows(rows, "p", cfg, charts_dir)
@@ -188,10 +345,13 @@ async def _run_conc_stage(
     sw = cfg.sweep.d if role == "d" else cfg.sweep.single
     print(f"\n=== {role.upper()} Steady-State Concurrency Sweep ({sw.concurrency}) ===")
     req_offset = 0
-    for conc in sw.concurrency:
+    summaries: List[StepSummary] = []
+
+    async def _exec_conc(conc: int) -> StepSummary:
+        nonlocal req_offset
         raw_path = raw_dir / f"{role}_conc{conc}.jsonl"
         print(f"\n--> {role.upper()} step: concurrency={conc}")
-        summary, records, delta = await run_closed_loop_step(
+        s, records, delta = await run_closed_loop_step(
             session, cfg, builder,
             target_concurrency=conc,
             req_offset=req_offset,
@@ -203,10 +363,27 @@ async def _run_conc_stage(
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
         write_step_meta(raw_path, delta, server_max_running, None, builder.effective_hit_rate)
-        append_summary_csv(csv_path, summary)
-        print(format_step_line(summary))
+        append_summary_csv(csv_path, s)
+        print(format_step_line(s))
+        summaries.append(s)
         if sw.cooldown_s > 0:
             await asyncio.sleep(sw.cooldown_s)
+        return s
+
+    for conc in sw.concurrency:
+        await _exec_conc(conc)
+
+    max_conc = server_max_running if server_max_running else max(sw.concurrency) * 4
+    extra = 0
+    while True:
+        next_c, reason = next_boundary_conc(summaries, max_conc=max_conc, max_extra_steps=4, extra_used=extra)
+        if next_c is None:
+            if reason:
+                print(f"[STOP] Auto-expansion stopped: {reason}")
+            break
+        print(f"\n[AUTO] {reason}")
+        await _exec_conc(next_c)
+        extra += 1
 
     rows = load_csv_rows(csv_path)
     plots = plot_role_rows(rows, role, cfg, charts_dir)
@@ -319,7 +496,6 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             res = await _run_conc_stage(session, cfg, "d", model_id, max_run)
             return 0 if res else 3
 
-        # Full automatic PD pipeline: check -> P (2-stage) -> D -> calc!
         ok_p, model_id, max_run_p, p_info = await _run_check(session, cfg, role="p")
         if not ok_p and not args.skip_check:
             return 2
@@ -327,7 +503,6 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
         if not p_csv:
             return 3
 
-        # If P is currently running with --disable-radix-cache while D needs high cache feed, pause cleanly.
         p_disabled = isinstance(p_info, dict) and p_info.get("disable_radix_cache") is True
         if cfg.workload.d_feed_cache_hit > 0.0 and p_disabled:
             print(

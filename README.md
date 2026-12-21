@@ -21,9 +21,9 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 
 - **Standard `/v1/chat/completions` traffic**: Builds coherent natural-text prompts calibrated locally via `tokenizer_path` so chat templates and token lengths match real serving traffic.
 - **Two-stage P sizing and steady-state D sweeps**:
-  1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`) to identify peak QPS (`Q_max`).
-  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`.
-  3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(3 × conc, 36)` requests), trims the initial 20% warmup requests, and aligns Prometheus snapshots to the steady-state window.
+  1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%`) to find peak QPS (`Q_max`).
+  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`, auto-extending if all points pass/fail and bisecting wide PASS/FAIL gaps.
+  3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(3 × conc, 36)` requests), auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
 - **Flexible SLA & offline re-scoring**: Define only the metrics required by each scenario (e.g. `ttft_p90`, `ttft_mean`, `tpot_mean`). Raw per-request records (`raw/*.jsonl`) and Prometheus deltas (`*.meta.json`) are saved for offline SLA re-evaluation.
@@ -37,15 +37,14 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 
 ## Quick Start
 
-### 1. Install
+### 1. Clone (Zero-Install in SGLang Containers)
 
 ```bash
 git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
-pip install -e .
 ```
 
-> Inside an SGLang container, `transformers` is normally pre-installed. On a bare client machine without it, run `pip install -e ".[tokenizer]"`. Add `plot` / `dev` for PNG charts and `pytest`.
+Inside an SGLang container, `aiohttp`, `PyYAML`, and `transformers` are normally pre-installed—run directly with `PYTHONPATH=src python3 -m pd_bench -c my_model.yaml`, or optionally run `pip install -e .` to register the `pd-bench` command. On a bare machine without those packages, run `pip install -e ".[tokenizer]"`. Add `plot` / `dev` for PNG charts and `pytest`.
 
 ### 2. Config (`my_model.yaml`)
 
