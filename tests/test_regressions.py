@@ -201,7 +201,7 @@ def test_dp_sharded_gauges_sum_across_dp_ranks():
 def test_conc_expansion_skips_past_invalid_higher_point():
     """Regression: if conc=16 PASS and conc=32 INVALID, auto-expand must go >32, not back to 24."""
     from pd_bench.cli import next_boundary_conc
-    from tests.test_auto_expand import _mk_summary
+    from test_auto_expand import _mk_summary
 
     s = [
         _mk_summary(role="d", conc=16, sla_pass=True, valid=True),
