@@ -177,3 +177,35 @@ def test_tp_replicated_gauges_not_multiplied_by_tp_size():
     snap = MetricsSnapshot.from_text(prom, engine_type="prefill")
     assert snap.running_reqs == 1.0
     assert snap.token_usage == 0.25
+
+
+def test_dp_sharded_gauges_sum_across_dp_ranks():
+    """Regression: D node with dp_rank=0..7 reports per-DP running_reqs; must sum to 32 while keeping token_usage <= 1.0."""
+    from pd_bench.metrics import MetricsSnapshot
+
+    prom = "\n".join(
+        [
+            f'sglang:num_running_reqs{{dp_rank="{r}",engine_type="decode",pp_rank="0",tp_rank="{r}"}} 4.0'
+            for r in range(8)
+        ]
+        + [
+            f'sglang:token_usage{{dp_rank="{r}",engine_type="decode",pp_rank="0",tp_rank="{r}"}} 0.07'
+            for r in range(8)
+        ]
+    )
+    snap = MetricsSnapshot.from_text(prom, engine_type="decode")
+    assert snap.running_reqs == 32.0
+    assert snap.token_usage == 0.07
+
+
+def test_conc_expansion_skips_past_invalid_higher_point():
+    """Regression: if conc=16 PASS and conc=32 INVALID, auto-expand must go >32, not back to 24."""
+    from pd_bench.cli import next_boundary_conc
+    from tests.test_auto_expand import _mk_summary
+
+    s = [
+        _mk_summary(role="d", conc=16, sla_pass=True, valid=True),
+        _mk_summary(role="d", conc=32, sla_pass=True, valid=False, flags="CONC_NOT_SATURATED"),
+    ]
+    nxt, _ = next_boundary_conc(s, max_conc=256)
+    assert nxt == 48

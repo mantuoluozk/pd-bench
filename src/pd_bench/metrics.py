@@ -102,18 +102,26 @@ def gauge_metric(
     samples: List[PromSample],
     name: str,
     engine_type: Optional[str] = None,
+    mode: str = "sum_dp",
 ) -> Optional[float]:
-    """Aggregate TP/CP-replicated gauges without multiplying by tp_size.
+    """Aggregate gauges accurately across both TP/CP replication and DP sharding.
 
-    SGLang exports one series per rank (e.g. tp_rank="0".."7") with identical queue/running/usage
-    values on TP/CP groups. Use tp_rank="0" when present, otherwise max across series.
+    - Within each `(dp_rank, pp_rank)` group, take `max` (avoids multiplying TP/CP-replicated values).
+    - Across distinct DP groups:
+      - `mode="sum_dp"` for request/token counts (`running_reqs`, `queue_reqs`, etc.).
+      - `mode="max"` for ratio gauges (`token_usage`).
     """
     matched = _filter_engine(samples, name, engine_type)
     if not matched:
         return None
-    if len(matched) > 1 and any("tp_rank" in s.labels for s in matched):
+    if mode == "max":
         return max(s.value for s in matched)
-    return max(s.value for s in matched)
+    groups: Dict[Tuple[str, str], float] = {}
+    for s in matched:
+        key = (s.labels.get("dp_rank", "0"), s.labels.get("pp_rank", "0"))
+        if key not in groups or s.value > groups[key]:
+            groups[key] = s.value
+    return sum(groups.values())
 
 
 @dataclass
@@ -162,7 +170,7 @@ class MetricsSnapshot:
             prompt_tokens=sum_metric(s, PROMPT_TOKENS_METRIC, engine_type),
             running_reqs=gauge_metric(s, RUNNING_REQS_METRIC, engine_type),
             queue_reqs=gauge_metric(s, QUEUE_REQS_METRIC, engine_type),
-            token_usage=gauge_metric(s, TOKEN_USAGE_METRIC, engine_type),
+            token_usage=gauge_metric(s, TOKEN_USAGE_METRIC, engine_type, mode="max"),
             used_tokens=gauge_metric(s, USED_TOKENS_METRIC, engine_type),
             retracted_total=sum_metric(s, RETRACTED_TOTAL_METRIC, engine_type),
             retracted_reqs=gauge_metric(s, RETRACTED_REQS_METRIC, engine_type),

@@ -183,14 +183,16 @@ def next_boundary_conc(
 
     if passing and not failing:
         cur_max = max(s.target_concurrency for s in valid)
-        if cur_max >= max_conc:
+        if max(tried) >= max_conc:
             return None, f"reached server max_running_requests ceiling ({max_conc})"
-        sorted_c = sorted(s.target_concurrency for s in valid)
+        # Do not propose a point smaller than an already-tried concurrency (e.g. if higher conc was INVALID).
+        base_max = max(tried)
+        sorted_c = sorted(tried)
         step = (sorted_c[-1] - sorted_c[-2]) if len(sorted_c) >= 2 else max(8, cur_max // 2)
-        cand = min(max_conc, cur_max + max(8, step))
-        if cand in tried or cand <= cur_max:
+        cand = min(max_conc, base_max + max(8, step))
+        if cand in tried or cand <= base_max:
             return None, ""
-        return cand, f"all points PASS so far; extending upward to conc={cand}"
+        return cand, f"all valid points PASS so far; extending upward to conc={cand}"
 
     if failing and not passing:
         cur_min = min(s.target_concurrency for s in valid)
