@@ -128,6 +128,19 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 ---
 
+## 服务端配置与排查要点
+
+压测前建议逐条核对 P、D 和 Router 节点的以下配置（均为实测中高频踩坑点）：
+
+1. **D 端保持 `--disable-radix-cache`**：PD 分离架构中前缀匹配与 KV 复用全部在 P 端完成；D 端只负责接收 KV 和执行 decode，无论业务是否命中前缀缓存，D 端通常都应开启 `--disable-radix-cache`。
+2. **P 端按测试阶段切换缓存开关**：测有缓存场景时 P 端开启前缀缓存；测无缓存场景 P 阶段时 P 端必须加 `--disable-radix-cache`；但单测 D 阶段时仍需重启 P 端去掉该开关，以 `99%` 命中率喂满 D。
+3. **调大 `--max-running-requests`**：至少大于等于压测目标最大并发（建议留出 `1.5×–2×` 余量）。设置过小会让请求堵在调度队列外，造成实际在途并发上不去、TPOT 偏低或吞吐失真。
+4. **开启 `--enable-metrics` 与 `--enable-cache-report`**：否则无法采集队列、显存、回退计数及真实缓存命中率。`sglang:cached_tokens_total` 仅在至少出现一次完整 KV page 命中后才暴露（工具会自动发 2 次预热触发）。
+5. **注意 `--tokenizer-worker-num` 与加速卡进程上限**：在存在 `max_proc_per_quantum=8` 限制的 GPU/HCU 上，继承了卡可见性的分词器子进程会在 0 号卡打开上下文，易引发 runlist 超订和数倍降速；若未隔离卡可见性，建议保持 `--tokenizer-worker-num <= 7`。
+6. **检查 P/D 间 RoCE / RDMA 网络与 QoS**：确认两端网卡 `MTU`、DSCP/TC 与 PFC 队列配置一致，`--disaggregation-ib-device` 仅包含健康可用网卡；QoS 或丢包异常通常表现为 `transfer` 队列堆积或 TTFT 抖动。
+7. **确认 Router、bootstrap 与指标端口无残留占用**：重启 `sglang_router` 前清理残留进程，避免指标端口（如 `29000`）报 `Address already in use`；并确认 P/D 的 `bootstrap` 端口跨机互通。
+8. **关注长上下文 KV 显存墙与 `retraction`**：长序列（如 `100K`）高并发下重点关注 `sglang:token_usage` 与 `sglang:num_retracted_requests_total`；一旦出现抢占回退，TPOT 和吞吐会明显恶化。
+
 ## 有效性校验
 
 未通过硬性校验的测试点会标记为 `INVALID`，不参与配比计算，并在曲线图中以 `x` 标出：
