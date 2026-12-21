@@ -1,8 +1,8 @@
 <div align="center">
 
-# ⚡ pd-bench
+# pd-bench
 
-**一条命令完成 SGLang PD 分离单机摸底、有效性校验、最优配比与吞吐预估。**
+**面向 SGLang 的单机 Prefill/Decode（PD）分离压测与配比估算工具。**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -11,33 +11,31 @@
 
 [English](README.md) | **简体中文**
 
-告别“拍脑袋定 PD 配比”和“单测数据与真实集群对不上”。一份 12 行 YAML，一条命令拿到**可复核的 P/D 上限、最优 `xPyD` 配比、单卡吞吐预估和 SVG 曲线图**。
+一份精简 YAML，一条命令完成单机 P/D 摸底、有效性校验、最优 `xPyD` 配比计算、吞吐预估与 SVG 曲线输出。
 
 </div>
 
 ---
 
-## ✨ 为什么做 pd-bench？
+## 核心特性
 
-做 PD 分离单机摸底时，很多“虚高 / 偏低”的数据都源于隐蔽的测量坑。`pd-bench` 把防翻车校验直接内建进流程：
-
-- **走真实 `/v1/chat/completions` 接口**：使用本地 `tokenizer_path` 构造连贯自然英文文本（不用 `/generate` 随机 token ID，杜绝乱码和性能虚高，也不再撞老版 `fit_prompt` 边界报错）。
-- **P 二阶段自动探路 + D 稳态并发**：不用盲猜 RPS 列表，也不用纠结填多少 `duration_s`：
-  1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 快速摸清峰值 QPS（`Q_max`）。
-  2. **P 阶段 2（RPS 定基线）**：自动围绕 `0.60× ~ 1.15× Q_max` 扫开环泊松 RPS，拿到真实 TTFT 基线。
-  3. **D（稳态并发）**：闭环多波次压测（默认 `max(3 × conc, 36)` 条），自动剔除前 20% 起跑预热并对齐 Prometheus 快照。
-- **准确的 PD 前缀缓存语义**：严格区分 P 与 D——**D 端在所有场景下通常保持 `--disable-radix-cache`**；P 端按 `cache_hit` 核验真实 Prometheus 命中率。即使业务是**无缓存场景（`cache_hit: 0.0`）**，单测 D 时仍默认由 P 端以 `99%` 命中喂料，防止 1P 瓶颈卡住 1D。
-- **终端实时监控**：运行中每 2 秒打印一次 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`，随时掌握压测状态。
-- **灵活 SLA 与无损离线重算**：只填关心的指标即可（如只卡 `ttft_p90`、或同时卡 `ttft_mean` + `tpot_mean`）。每次运行保存 `raw/*.jsonl` 和 `*.meta.json`，改 SLO 不用重新烧卡。
-- **零依赖出图**：内置纯 Python SVG 曲线图生成（安装了 `matplotlib` 时自动额外输出 `.png`）。
+- **标准 `/v1/chat/completions` 请求链路**：基于本地 `tokenizer_path` 生成连贯英文文本，完整覆盖 chat template 与精确长度校准，贴近真实在线流量。
+- **P 两阶段自动定基线 + D 稳态并发压测**：
+  1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）。
+  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环泊松 RPS 压测，获取 TTFT SLA 基线。
+  3. **D（稳态并发）**：闭环多波次压测（默认 `max(3 × conc, 36)` 条请求），自动剔除前 20% 预热请求并对齐 Prometheus 统计窗口。
+- **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
+- **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
+- **灵活 SLA 与离线重算**：按场景配置所需指标（如 `ttft_p90`、`ttft_mean`、`tpot_mean`）。每次运行保存逐请求记录 `raw/*.jsonl` 与 Prometheus 差值 `*.meta.json`，调整 SLA 时可直接离线重算。
+- **零依赖可视化**：默认输出 `.svg` 曲线图，安装 `matplotlib` 后同步输出 `.png`。
 
 ```text
-  config.yaml ──► 开测前体检 ──► P（并发探路 → RPS 精测） ──► D（稳态并发） ──► 最优 xPyD + 报告 + SVG
+  config.yaml ──► 环境与参数体检 ──► P（并发探路 → RPS 精测） ──► D（稳态并发） ──► xPyD 配比 + 报告 + SVG
 ```
 
 ---
 
-## 🚀 快速开始
+## 快速开始
 
 ### 1. 安装
 
@@ -47,9 +45,9 @@ cd pd-bench
 pip install -e ".[tokenizer]"
 ```
 
-> 可选依赖：`pip install -e ".[tokenizer,plot,dev]"`（额外支持 PNG 出图和 `pytest`）。
+可选依赖：`pip install -e ".[tokenizer,plot,dev]"`（支持 PNG 图表与 `pytest`）。
 
-### 2. 极简配置（`my_model.yaml`）
+### 2. 配置（`my_model.yaml`）
 
 ```yaml
 endpoints:
@@ -67,21 +65,21 @@ scenarios:
     sla: { ttft_mean: 4000, tpot_mean: 20 }
 ```
 
-> 多场景完整模板见 [`configs/suite_example.yaml`](configs/suite_example.yaml)，已覆盖无缓存、固定前缀命中、单机非 PD（`mode: single`）、Prefill Only（`mode: p_only`）和现网 JSONL 数据集回放 7 类常见场景。
+多场景模板见 [`configs/suite_example.yaml`](configs/suite_example.yaml)，涵盖无缓存、固定前缀命中、单机非 PD（`mode: single`）、Prefill Only（`mode: p_only`）以及 JSONL 数据集回放。
 
-### 3. 一条命令开跑
+### 3. 运行
 
 ```bash
 pd-bench -c my_model.yaml
 ```
 
-如果配置里写了多个场景，用 `-s` 指定其中一个：
+多场景配置通过 `-s` 指定场景名：
 
 ```bash
 pd-bench -c configs/suite_example.yaml -s long_100k_1k_cache90
 ```
 
-产物自动按场景归档在 `results/<scenario>/`：
+结果输出在 `results/<scenario>/`：
 
 ```text
 results/long_100k_1k_cache90/
@@ -92,7 +90,7 @@ results/long_100k_1k_cache90/
 
 ---
 
-## 📟 终端实时输出示例
+## 输出示例
 
 ```text
 === Stage 1: P Concurrency Probe ([4, 8, 16, 32]) ===
@@ -116,48 +114,46 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 ---
 
-## 🛠️ 可选参数速查
-
-平时只需要 `pd-bench -c my_model.yaml`；想单独重跑某一步或离线重算时用以下参数：
+## 可选参数
 
 | 命令 | 用途 |
 | :--- | :--- |
-| `pd-bench -c suite.yaml --list` | 查看 YAML 中的所有场景 |
-| `pd-bench -c my.yaml --only check` | 只做开测前体检（连通性 / 参数 / 缓存开关） |
-| `pd-bench -c my.yaml --only p` / `d` / `single` | 只重跑某一个阶段 |
-| `pd-bench -c my.yaml --only calc --raw` | 修改 SLO 后从 `raw/*.jsonl + *.meta.json` 离线重算 |
-| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | 用已有 CSV 离线算配比并出图 |
+| `pd-bench -c suite.yaml --list` | 列出配置文件中的全部场景 |
+| `pd-bench -c my.yaml --only check` | 仅执行连通性与服务端参数检查 |
+| `pd-bench -c my.yaml --only p` / `d` / `single` | 单独运行某一阶段 |
+| `pd-bench -c my.yaml --only calc --raw` | 变更 SLA 后基于 `raw/*.jsonl` 与 `*.meta.json` 离线重算 |
+| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | 基于已有 CSV 离线计算配比并出图 |
 
-> **无缓存场景说明（`cache_hit: 0.0`）**：测 P 时 P 端需加 `--disable-radix-cache`；测 D 时需重启 P 端**去掉** `--disable-radix-cache` 以便 99% 命中喂料。工具会自动检测到这一点，在 P 测完后暂停并提示下一步命令。
+> **无缓存场景（`cache_hit: 0.0`）**：P 阶段需开启 `--disable-radix-cache`；D 阶段需重启 P 端并移除 `--disable-radix-cache` 以提供 `99%` 命中喂料。工具会在 P 阶段结束后自动检测并提示后续命令。
 
 ---
 
-## 🔍 自动有效性校验
+## 有效性校验
 
-触发硬性异常的数据行会被标为 `INVALID`，自动排除出配比计算并在图中标为 `x`：
+未通过硬性校验的测试点会标记为 `INVALID`，不参与配比计算，并在曲线图中以 `x` 标出：
 
 | 标记 | 含义 |
 | :--- | :--- |
-| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | 实测 Prometheus 缓存命中率偏离目标 |
+| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | Prometheus 缓存命中率偏离目标范围 |
 | `MAX_RUNNING_CAPPED` | 服务端 `max_running_requests < 目标并发` |
-| `CONC_NOT_SATURATED` | 客户端平均实际在途并发未达到目标比例 |
-| `KV_RETRACTION` | `sglang:num_retracted_requests_total` 增长（KV 抢占/回退） |
+| `CONC_NOT_SATURATED` | 客户端平均在途并发低于目标阈值 |
+| `KV_RETRACTION` | `sglang:num_retracted_requests_total` 增长 |
 | `TRANSFER_FAILED` | Bootstrap 或 KV 传输失败计数增长 |
 | `ERROR_RATE_HIGH` | 请求错误率超过 2% |
-| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | 软告警，提示检查发压端、显存余量或传输队列 |
+| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | 阶段摘要中的告警提示 |
 
 <details>
-<summary><b>高级可选配置项</b>（默认开箱即用，一般不用写）</summary>
+<summary><b>高级可选配置项</b></summary>
 
 ```yaml
-gpus_per_node: { p: 8, d: 8 }     # 默认单机卡数
+gpus_per_node: { p: 8, d: 8 }     # 单机卡数
 page_size: 256                    # KV cache 页对齐大小
 cache_hit_tol: 0.02               # 允许命中率偏差（±2%）
-discount: 0.90                    # 真实多机 PD 保守折损系数
+discount: 0.90                    # 多机 PD 估算保守系数
 sweep:
   p:
     probe_concurrency: [4, 8, 16, 32]
-    rps: [2.75, 3.0, 3.25, 3.5]   # 手动指定则跳过阶段 1 探路
+    rps: [2.75, 3.0, 3.25, 3.5]   # 显式指定则跳过阶段 1 并发探路
   d:
     concurrency: [16, 32, 48, 64, 96]
     waves: 3                      # 请求数 = max(waves * conc, 36)

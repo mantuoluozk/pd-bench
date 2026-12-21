@@ -1,8 +1,8 @@
 <div align="center">
 
-# ⚡ pd-bench
+# pd-bench
 
-**One-command, verifiable Prefill/Decode (PD) disaggregation benchmarking & cluster sizing for SGLang.**
+**Single-node Prefill/Decode (PD) disaggregation benchmarking and ratio sizing for SGLang.**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -11,33 +11,31 @@
 
 **English** | [简体中文](README_zh.md)
 
-Stop guessing PD ratios from noisy benchmarks. Give `pd-bench` a 12-line YAML and get verified **P/D limits, optimal `xPyD` ratios, throughput estimates, and SVG curves** in one command.
+Measure single-node Prefill and Decode limits with automated validation, derive optimal `xPyD` cluster ratios, and generate reproducible reports and SVG curves from one YAML file and one command.
 
 </div>
 
 ---
 
-## ✨ Why pd-bench?
+## Features
 
-Most single-node PD benchmarks disagree with real multi-node clusters because of silent measurement bugs. `pd-bench` builds verification straight into the loop:
-
-- **Realistic chat traffic, zero garbage tokens**: Uses `/v1/chat/completions` with coherent, tokenizer-calibrated natural prose (not raw `/generate` random IDs that inflate throughput or skip chat templates).
-- **2-stage P auto-sizing + steady-state D**: No more blind RPS guessing or manual `duration_s` tuning.
-  1. **P Stage 1 (Probe)**: Steps concurrency (`4 → 8 → 16 → 32`) to discover peak QPS (`Q_max`).
-  2. **P Stage 2 (Baseline)**: Sweeps open-loop Poisson RPS across `0.60× ~ 1.15× Q_max`.
-  3. **D (Steady-State)**: Sweeps closed-loop multi-wave concurrency (with automatic warmup trimming).
-- **Strict PD cache semantics**: Verifies P's `disable_radix_cache` flag and real Prometheus `Δcached_tokens / Δprompt_tokens`, while respecting that **D stays `--disable-radix-cache`**. Even in no-cache scenarios, D testing automatically feeds via P at `99%` hit rate so P never bottlenecks D.
-- **Live terminal monitoring**: Prints real-time `inflight`, `err`, `qps`, `ttft`/`tpot`, `srv_run`, `queue`, `kv%`, and `retraction` every 2 seconds.
-- **Flexible SLA & lossless re-scoring**: Specify only the metrics you care about (`ttft_p90`, `ttft_mean`, `tpot_mean`, etc.). Every run saves `raw/*.jsonl` + `*.meta.json` so changing SLOs never wastes GPU time.
-- **Zero-dependency charts**: Outputs crisp `.svg` curves automatically (plus `.png` when `matplotlib` is installed).
+- **Standard `/v1/chat/completions` traffic**: Builds coherent natural-text prompts calibrated locally via `tokenizer_path` so chat templates and token lengths match real serving traffic.
+- **Two-stage P sizing and steady-state D sweeps**:
+  1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`) to identify peak QPS (`Q_max`).
+  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`.
+  3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(3 × conc, 36)` requests), trims the initial 20% warmup requests, and aligns Prometheus snapshots to the steady-state window.
+- **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
+- **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
+- **Flexible SLA & offline re-scoring**: Define only the metrics required by each scenario (e.g. `ttft_p90`, `ttft_mean`, `tpot_mean`). Raw per-request records (`raw/*.jsonl`) and Prometheus deltas (`*.meta.json`) are saved for offline SLA re-evaluation.
+- **Zero-dependency charts**: Generates self-contained `.svg` curves automatically (plus `.png` when `matplotlib` is installed).
 
 ```text
-  config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► Optimal xPyD + Report + SVG
+  config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► xPyD Ratio + Report + SVG
 ```
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### 1. Install
 
@@ -47,9 +45,9 @@ cd pd-bench
 pip install -e ".[tokenizer]"
 ```
 
-> Optional extras: `pip install -e ".[tokenizer,plot,dev]"` for PNG charts and `pytest`.
+Optional extras: `pip install -e ".[tokenizer,plot,dev]"` for PNG charts and `pytest`.
 
-### 2. Minimal Config (`my_model.yaml`)
+### 2. Config (`my_model.yaml`)
 
 ```yaml
 endpoints:
@@ -67,21 +65,21 @@ scenarios:
     sla: { ttft_mean: 4000, tpot_mean: 20 }
 ```
 
-> See [`configs/suite_example.yaml`](configs/suite_example.yaml) for a 7-scenario suite covering no-cache, prefix-cache, single-node (`mode: single`), prefill-only (`mode: p_only`), and JSONL dataset replay.
+See [`configs/suite_example.yaml`](configs/suite_example.yaml) for a multi-scenario suite covering uncached, prefix-cached, single-node (`mode: single`), prefill-only (`mode: p_only`), and JSONL dataset replay.
 
-### 3. Run One Command
+### 3. Run
 
 ```bash
 pd-bench -c my_model.yaml
 ```
 
-If your YAML contains multiple scenarios, select one with `-s`:
+For multi-scenario YAML files, select a scenario with `-s`:
 
 ```bash
 pd-bench -c configs/suite_example.yaml -s long_100k_1k_cache90
 ```
 
-Results are written to `results/<scenario>/`:
+Outputs are saved under `results/<scenario>/`:
 
 ```text
 results/long_100k_1k_cache90/
@@ -92,7 +90,7 @@ results/long_100k_1k_cache90/
 
 ---
 
-## 📟 Live Output Example
+## Example Output
 
 ```text
 === Stage 1: P Concurrency Probe ([4, 8, 16, 32]) ===
@@ -116,46 +114,46 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 ---
 
-## 🛠️ Optional Flags
+## Optional Flags
 
 | Command | Purpose |
 | :--- | :--- |
-| `pd-bench -c suite.yaml --list` | List all scenarios in a multi-scenario YAML |
-| `pd-bench -c my.yaml --only check` | Run preflight health/flag checks only |
-| `pd-bench -c my.yaml --only p` / `d` / `single` | Re-run a single stage |
-| `pd-bench -c my.yaml --only calc --raw` | Re-evaluate new SLO thresholds from `raw/*.jsonl + *.meta.json` |
-| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | Size ratios offline from existing CSV files |
+| `pd-bench -c suite.yaml --list` | List scenarios defined in a YAML file |
+| `pd-bench -c my.yaml --only check` | Run preflight health and server-flag checks only |
+| `pd-bench -c my.yaml --only p` / `d` / `single` | Run a single stage |
+| `pd-bench -c my.yaml --only calc --raw` | Re-evaluate SLA from `raw/*.jsonl` and `*.meta.json` |
+| `pd-bench -c my.yaml --only calc --p p.csv --d d.csv` | Compute ratios offline from existing CSV files |
 
-> **No-cache scenario note (`cache_hit: 0.0`)**: P must run with `--disable-radix-cache` during the P test, then be restarted **without** `--disable-radix-cache` so it can feed D at `99%` cache hit. `pd-bench` detects this automatically and pauses cleanly after P with the exact next command.
+> **Uncached scenarios (`cache_hit: 0.0`)**: P runs with `--disable-radix-cache` during the P test. For the D test, restart P without `--disable-radix-cache` so it can serve the `99%` cache-hit feed. `pd-bench` detects this state automatically and prints the next command after P finishes.
 
 ---
 
-## 🔍 Automatic Validity Checks
+## Validity Checks
 
-Rows failing hard checks are marked `INVALID`, excluded from ratio sizing, and plotted as `x`:
+Rows that fail hard checks are marked `INVALID`, excluded from ratio sizing, and plotted as `x`:
 
 | Flag | Meaning |
 | :--- | :--- |
-| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | Prometheus hit rate drifted from target |
+| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | Prometheus cache hit rate deviated from target |
 | `MAX_RUNNING_CAPPED` | Server `max_running_requests < target_concurrency` |
-| `CONC_NOT_SATURATED` | Client average in-flight concurrency stayed below target |
+| `CONC_NOT_SATURATED` | Mean in-flight concurrency stayed below target threshold |
 | `KV_RETRACTION` | `sglang:num_retracted_requests_total` increased |
 | `TRANSFER_FAILED` | Bootstrap or KV transfer error counter increased |
 | `ERROR_RATE_HIGH` | Request error rate exceeded 2% |
-| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | Soft warnings printed in summary |
+| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | Warnings surfaced in step summaries |
 
 <details>
-<summary><b>Advanced optional YAML keys</b> (defaults work out of the box)</summary>
+<summary><b>Advanced YAML options</b> (optional)</summary>
 
 ```yaml
-gpus_per_node: { p: 8, d: 8 }     # default: 8 / 8
+gpus_per_node: { p: 8, d: 8 }     # GPUs per node
 page_size: 256                    # KV cache page alignment
 cache_hit_tol: 0.02               # allowed hit-rate drift (±2%)
-discount: 0.90                    # conservative factor for real multi-node PD
+discount: 0.90                    # conservative factor for multi-node PD sizing
 sweep:
   p:
     probe_concurrency: [4, 8, 16, 32]
-    rps: [2.75, 3.0, 3.25, 3.5]   # set manually to skip Stage-1 probe
+    rps: [2.75, 3.0, 3.25, 3.5]   # explicit RPS list skips Stage-1 probe
   d:
     concurrency: [16, 32, 48, 64, 96]
     waves: 3                      # requests = max(waves * conc, 36)

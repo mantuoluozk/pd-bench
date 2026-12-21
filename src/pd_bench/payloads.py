@@ -105,7 +105,7 @@ class PayloadBuilder:
 
     - Shared prefix is coherent natural prose calibrated once against `tokenizer_path`.
     - Each request appends a unique tag + natural suffix so requests never collide in radix cache.
-    - Never crashes on BPE seam rounding like the legacy offset-mapping `fit_prompt`.
+    - Avoids brittle offset-mapping loops with fast coarse-plus-fine token trimming.
     """
 
     def __init__(self, workload: WorkloadConfig, role: str) -> None:
