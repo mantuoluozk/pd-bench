@@ -22,7 +22,7 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 - **Standard `/v1/chat/completions` traffic**: Builds coherent natural-text prompts calibrated locally via `tokenizer_path` so chat templates and token lengths match real serving traffic.
 - **Two-stage P sizing and steady-state D sweeps**:
   1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%` and stops early on `>= 2×` TTFT SLA queueing or `max_running_requests`).
-  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`, auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
+  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop RPS across `0.60×–1.15× Q_max` (`uniform` by default; `poisson` optional), auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
   3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(4 × conc, 36)` requests), auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
@@ -166,7 +166,7 @@ cache_hit_tol: 0.02               # allowed hit-rate drift (±2%)
 discount: 0.90                    # conservative factor for multi-node PD sizing
 sweep:
   p:
-    arrival: poisson              # poisson (realistic jitter) | uniform (smooth baseline demo)
+    arrival: uniform              # uniform (default, smooth baseline) | poisson (bursty traffic)
     probe_concurrency: [4, 8, 16, 32]
     rps: [2.75, 3.0, 3.25, 3.5]   # explicit RPS list skips Stage-1 probe
   d:

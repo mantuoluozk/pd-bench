@@ -92,7 +92,7 @@ class PSweepConfig:
     num_requests: Optional[int] = None    # None => adaptive (max(rps*30, 64), capped at 256)
     max_concurrency: int = 128
     trim_warmup_s: float = 5.0
-    burstiness: float = 1.0
+    burstiness: float = float("inf")      # inf = uniform (default); 1.0 = poisson
     cooldown_s: float = 3.0
 
 
@@ -228,9 +228,13 @@ def _parse_p_sweep(raw: Dict[str, Any]) -> PSweepConfig:
         max_concurrency=int(raw.get("max_concurrency", 128)),
         trim_warmup_s=float(raw.get("trim_warmup_s", 5.0)),
         burstiness=(
-            float("inf")
-            if str(raw.get("arrival", "")).lower().strip() == "uniform"
-            else (1.0 if str(raw.get("arrival", "")).lower().strip() == "poisson" else float(raw.get("burstiness", 1.0)))
+            1.0
+            if str(raw.get("arrival", "")).lower().strip() == "poisson"
+            else (
+                float("inf")
+                if str(raw.get("arrival", "")).lower().strip() == "uniform"
+                else float(raw.get("burstiness", float("inf")))
+            )
         ),
         cooldown_s=float(raw.get("cooldown_s", 3.0)),
     )

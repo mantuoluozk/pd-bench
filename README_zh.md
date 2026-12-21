@@ -22,7 +22,7 @@
 - **标准 `/v1/chat/completions` 请求链路**：基于本地 `tokenizer_path` 生成连贯英文文本，完整覆盖 chat template 与精确长度校准，贴近真实在线流量。
 - **P 两阶段自动定基线 + D 稳态并发压测**：
   1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）；若吞吐仍在增长（`> 5%`）且未严重排队（`< 2×` TTFT SLA），自动倍增直到饱和或触及 `max_running_requests`。
-  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环泊松 RPS 压测；自动扩点直到出现连续 `2` 个有效 `FAIL` 确认上界，PASS/FAIL 间隔过大时自动二分补测。
+  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环 RPS 压测（默认匀速 `uniform`，可选泊松 `poisson`）；自动扩点直到出现连续 `2` 个有效 `FAIL` 确认上界，PASS/FAIL 间隔过大时自动二分补测。
   3. **D（稳态并发）**：闭环多波次压测（默认 `max(4 × conc, 36)` 条请求），全部 PASS 时自动向高并发扩点至 `max_running_requests`，剔除前 20% 预热请求并对齐 Prometheus 窗口。
 - **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
@@ -166,7 +166,7 @@ cache_hit_tol: 0.02               # 允许命中率偏差（±2%）
 discount: 0.90                    # 多机 PD 估算保守系数
 sweep:
   p:
-    arrival: poisson              # poisson（泊松到达，模拟线上波动）| uniform（匀速到达，适合基准演示）
+    arrival: uniform              # uniform（默认，匀速到达，适合基准演示）| poisson（泊松到达，模拟线上波动）
     probe_concurrency: [4, 8, 16, 32]
     rps: [2.75, 3.0, 3.25, 3.5]   # 显式指定则跳过阶段 1 并发探路
   d:

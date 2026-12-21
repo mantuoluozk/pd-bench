@@ -91,15 +91,26 @@ vllm:prefix_cache_queries_total{model_name="m"} 2000.0
 def test_goodput_and_uniform_arrival_config(tmp_path):
     from pd_bench.config import load_config
 
-    f = tmp_path / "u.yaml"
-    f.write_text(
+    import math
+
+    # Default arrival is uniform (burstiness = inf)
+    f_def = tmp_path / "def.yaml"
+    f_def.write_text(
         "endpoints:\n  router: http://127.0.0.1:30000\nallow_fake_prompt: true\n"
-        "sla: { ttft_mean: 200 }\nsweep:\n  p:\n    arrival: uniform\n",
+        "sla: { ttft_mean: 200 }\n",
         encoding="utf-8",
     )
-    cfg = load_config(f)
-    import math
+    cfg = load_config(f_def)
     assert math.isinf(cfg.sweep.p.burstiness)
+
+    # Explicit poisson arrival sets burstiness = 1.0
+    f_p = tmp_path / "p.yaml"
+    f_p.write_text(
+        "endpoints:\n  router: http://127.0.0.1:30000\nallow_fake_prompt: true\n"
+        "sweep:\n  p:\n    arrival: poisson\n",
+        encoding="utf-8",
+    )
+    assert load_config(f_p).sweep.p.burstiness == 1.0
 
     recs = [
         RequestRecord(0, 0.0, 0.1, 0.12, 100, 100, 1, 1, 0, 100.0, None, 120.0, success=True),
