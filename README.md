@@ -42,10 +42,10 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 ```bash
 git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
-pip install -e ".[tokenizer]"
+pip install -e .
 ```
 
-Optional extras: `pip install -e ".[tokenizer,plot,dev]"` for PNG charts and `pytest`.
+> Inside an SGLang container, `transformers` is normally pre-installed. On a bare client machine without it, run `pip install -e ".[tokenizer]"`. Add `plot` / `dev` for PNG charts and `pytest`.
 
 ### 2. Config (`my_model.yaml`)
 

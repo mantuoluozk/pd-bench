@@ -42,10 +42,10 @@
 ```bash
 git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
-pip install -e ".[tokenizer]"
+pip install -e .
 ```
 
-可选依赖：`pip install -e ".[tokenizer,plot,dev]"`（支持 PNG 图表与 `pytest`）。
+> 在 SGLang 容器内运行通常已预装 `transformers`；若在独立裸机客户端上运行且未安装，再执行 `pip install -e ".[tokenizer]"`。需要 PNG 图表或跑测试时可加 `plot` / `dev`。
 
 ### 2. 配置（`my_model.yaml`）
 
