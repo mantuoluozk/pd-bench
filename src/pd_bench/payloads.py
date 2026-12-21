@@ -47,20 +47,28 @@ def _load_dataset_rows(path: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _template_overhead(tokenizer: Any) -> int:
-    """Measure chat-template wrapper tokens once locally (zero network round-trip)."""
+def _template_overheads(tokenizer: Any) -> Tuple[int, int]:
+    """Measure (pre_overhead, post_overhead) chat-template wrapper tokens separately."""
     try:
+        marker = "PDBENCH_MARKER_XYZ"
         full_ids = tokenizer.apply_chat_template(
-            [{"role": "user", "content": "hello"}],
+            [{"role": "user", "content": marker}],
             tokenize=True,
             add_generation_prompt=True,
         )
         if isinstance(full_ids, dict):
             full_ids = full_ids.get("input_ids", [])
-        raw_ids = tokenizer.encode("hello", add_special_tokens=False)
-        return max(0, len(full_ids) - len(raw_ids))
+        full_ids = list(full_ids)
+        raw_ids = list(tokenizer.encode(marker, add_special_tokens=False))
+        # Find exact subsequence position of marker tokens inside rendered template
+        m_len = len(raw_ids)
+        if m_len > 0:
+            for i in range(0, len(full_ids) - m_len + 1):
+                if full_ids[i : i + m_len] == raw_ids:
+                    return i, max(0, len(full_ids) - (i + m_len))
+        return max(0, len(full_ids) - m_len), 0
     except Exception:
-        return 0
+        return 0, 0
 
 
 def _make_prose_text(tokenizer: Any, target_tokens: int, offset_seed: int = 0) -> str:
@@ -127,20 +135,29 @@ class PayloadBuilder:
             return
 
         self._tokenizer = _load_tokenizer(workload.tokenizer_path) if workload.tokenizer_path else None
-        self._overhead = _template_overhead(self._tokenizer) if self._tokenizer is not None else 0
+        self._pre_overhead, self._post_overhead = (
+            _template_overheads(self._tokenizer) if self._tokenizer is not None else (0, 0)
+        )
+        self._overhead = self._pre_overhead + self._post_overhead
         self.prefix_len = workload.aligned_prefix_len(role)
         self.target_hit_rate = workload.target_hit_rate(role)
         self.effective_hit_rate = self.prefix_len / self.input_len if self.input_len > 0 else 0.0
 
-        content_prefix_target = max(0, self.prefix_len - self._overhead) if self.prefix_len > 0 else 0
+        # Align `pre_overhead + prefix_tokens` to an exact multiple of page_size so zero KV pages are lost.
+        content_prefix_target = max(0, self.prefix_len - self._pre_overhead) if self.prefix_len > 0 else 0
         self._shared_prefix_text = (
             _make_prose_text(self._tokenizer, content_prefix_target, offset_seed=workload.seed)
             if content_prefix_target > 0
             else ""
         )
-        # Pre-generate a reusable tail body of exact length minus a small request tag header.
+        # Pre-generate a reusable tail body of exact length minus measured request tag header.
         self._suffix_total_target = max(1, self.input_len - self._overhead - content_prefix_target)
-        self._tag_budget = min(8, max(0, self._suffix_total_target - 1))
+        sample_tag = "\n\nRequest #000000. " if self._shared_prefix_text else "Request #000000. "
+        if self._tokenizer is not None:
+            measured_tag = len(self._tokenizer.encode(sample_tag, add_special_tokens=False))
+        else:
+            measured_tag = 4
+        self._tag_budget = min(measured_tag, max(0, self._suffix_total_target - 1))
         self._tail_body_cache: List[str] = [
             _make_prose_text(
                 self._tokenizer,

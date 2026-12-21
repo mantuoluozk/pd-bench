@@ -421,16 +421,8 @@ async def run_preflight(
         )
 
     p_max_conc = cfg.sweep.p.max_concurrency
-    d_max_conc = (
-        max(cfg.sweep.d.concurrency)
-        if cfg.sweep.d.concurrency
-        else int(cfg.sweep.d.auto_max or 64)
-    )
-    single_max_conc = (
-        max(cfg.sweep.single.concurrency)
-        if cfg.sweep.single.concurrency
-        else int(cfg.sweep.single.auto_max or 64)
-    )
+    d_max_conc = max(cfg.sweep.d.concurrency) if cfg.sweep.d.concurrency else 64
+    single_max_conc = max(cfg.sweep.single.concurrency) if cfg.sweep.single.concurrency else 64
 
     if test_role == "single":
         target_conc = single_max_conc

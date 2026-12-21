@@ -313,7 +313,8 @@ async def run_p_step(
     rng = random.Random(cfg.workload.seed + int(target_rps * 1000))
 
     t0 = time.perf_counter()
-    trim_s = cfg.sweep.p.trim_warmup_s
+    est_send_s = total_reqs / max(1e-6, target_rps)
+    trim_s = min(cfg.sweep.p.trim_warmup_s, est_send_s * 0.20)
     steady_start_t = t0 + trim_s
 
     p_init = await fetch_metrics(session, cfg.endpoints.p_metrics, "prefill") if cfg.endpoints.p_metrics else None

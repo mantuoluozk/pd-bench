@@ -310,7 +310,7 @@ async def _run_p_stage(
         )
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
-        write_step_meta(raw_path, delta, server_max_running, None, builder.effective_hit_rate)
+        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.send_rps if s.send_rps > 0 else None), builder.effective_hit_rate)
         append_summary_csv(csv_path, s)
         print(format_step_line(s))
         summaries.append(s)
@@ -335,6 +335,10 @@ async def _run_p_stage(
 
     rows = load_csv_rows(csv_path)
     plots = plot_role_rows(rows, "p", cfg, charts_dir)
+    best_p = max((s for s in summaries if s.valid and s.sla_pass), key=lambda s: s.qps, default=None)
+    if best_p:
+        print(f"\n=== P Summary [{cfg.scenario_name}] ===")
+        print(f"Best valid PASS: target_rps={best_p.target_rps:g} -> qps={best_p.qps:.2f}, in_tps={best_p.input_throughput:,.0f}, ttft(mean={best_p.ttft_mean:.1f}, p90={best_p.ttft_p90:.1f})ms")
     print(f"\nSaved P CSV: {csv_path}")
     for pl in plots:
         print(f"Saved chart: {pl}")
@@ -384,7 +388,7 @@ async def _run_conc_stage(
         )
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
-        write_step_meta(raw_path, delta, server_max_running, None, builder.effective_hit_rate)
+        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.send_rps if s.send_rps > 0 else None), builder.effective_hit_rate)
         append_summary_csv(csv_path, s)
         print(format_step_line(s))
         summaries.append(s)
@@ -409,6 +413,10 @@ async def _run_conc_stage(
 
     rows = load_csv_rows(csv_path)
     plots = plot_role_rows(rows, role, cfg, charts_dir)
+    best_c = max((s for s in summaries if s.valid and s.sla_pass), key=lambda s: s.qps, default=None)
+    if best_c:
+        print(f"\n=== {role.upper()} Summary [{cfg.scenario_name}] ===")
+        print(f"Best valid PASS: conc={best_c.target_concurrency} -> qps={best_c.qps:.2f}, out_tps={best_c.output_throughput:,.0f}, ttft_p90={best_c.ttft_p90:.1f}ms, tpot(mean={best_c.tpot_mean:.2f}, p90={best_c.tpot_p90:.2f})ms")
     print(f"\nSaved {role.upper()} CSV: {csv_path}")
     for pl in plots:
         print(f"Saved chart: {pl}")
@@ -431,6 +439,7 @@ def _recompute_from_raw(csv_path: Path, role: str, cfg: BenchConfig) -> list:
         target_hit = meta.get("target_cache_hit") if meta else None
         target_rps = float(row["target_rps"]) if row.get("target_rps") not in (None, "") else None
         target_conc = int(float(row.get("target_concurrency") or row.get("concurrency") or 0))
+        send_dur = meta.get("send_duration_s") if meta else None
         summary = aggregate_step(
             role=role,
             records=recs,
@@ -439,6 +448,7 @@ def _recompute_from_raw(csv_path: Path, role: str, cfg: BenchConfig) -> list:
             cfg=cfg,
             metrics_delta=md,
             server_max_running=srv_max,
+            send_duration_s=send_dur,
             raw_path=raw_str,
             target_cache_hit_override=target_hit,
         )
@@ -530,8 +540,8 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             print(
                 "\n[NEXT] P benchmark finished (no-cache mode). To run D steady-state benchmark,\n"
                 "       restart P WITHOUT --disable-radix-cache, then run:\n"
-                f"       pd-bench -c {args.config} -s {cfg.scenario_name} --only d\n"
-                f"       pd-bench -c {args.config} -s {cfg.scenario_name} --only calc"
+                f"       python3 run.py -c {args.config} -s {cfg.scenario_name} --only d\n"
+                f"       python3 run.py -c {args.config} -s {cfg.scenario_name} --only calc"
             )
             return 0
 

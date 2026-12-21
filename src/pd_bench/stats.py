@@ -160,8 +160,10 @@ def aggregate_step(
         win_dur = 1e-6
 
     qps = len(ok_recs) / win_dur if win_dur > 0 else 0.0
-    send_dur = send_duration_s if (send_duration_s and send_duration_s > 0) else win_dur
-    send_rps = total / send_dur if send_dur > 0 else 0.0
+    if send_duration_s and send_duration_s > 0:
+        send_rps = len(records) / send_duration_s
+    else:
+        send_rps = total / win_dur if win_dur > 0 else 0.0
 
     total_in = sum(r.prompt_tokens for r in ok_recs)
     total_out = sum(r.completion_tokens for r in ok_recs)

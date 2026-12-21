@@ -178,57 +178,66 @@ def compute_sizing(
     # Effective per-D output TPS ratio
     tok_per_req_out = d_out_tps / d_qps if d_qps > 0 else float(out_len)
 
+    max_side = cfg.sizing.max_nodes_per_side
+    raw_pairs = set()
+    if ideal >= 1.0:
+        for p_n in range(1, min(4, max_side) + 1):
+            for d_n in (math.floor(p_n * ideal), round(p_n * ideal), math.ceil(p_n * ideal)):
+                d_n = max(1, int(d_n))
+                if d_n <= max_side:
+                    raw_pairs.add((p_n, d_n))
+    elif ideal > 0:
+        inv = 1.0 / ideal
+        for d_n in range(1, min(4, max_side) + 1):
+            for p_n in (math.floor(d_n * inv), round(d_n * inv), math.ceil(d_n * inv)):
+                p_n = max(1, int(p_n))
+                if p_n <= max_side:
+                    raw_pairs.add((p_n, d_n))
+    else:
+        raw_pairs.add((1, 1))
+
     seen_ratios = set()
     candidates: List[RatioCandidate] = []
-    max_p = min(4, cfg.sizing.max_nodes_per_side)
-    for p_n in range(1, max_p + 1):
-        for d_n in sorted(
-            {
-                max(1, math.floor(p_n * ideal)),
-                max(1, round(p_n * ideal)),
-                max(1, math.ceil(p_n * ideal)),
-            }
-        ):
-            if d_n > cfg.sizing.max_nodes_per_side:
-                continue
-            g = math.gcd(p_n, d_n)
-            red = (p_n // g, d_n // g)
-            if red in seen_ratios:
-                continue
-            seen_ratios.add(red)
-            rp, rd = red
-            cap_p = rp * p_qps
-            cap_d = rd * d_qps
-            cap_cluster = min(cap_p, cap_d)
-            if cap_p <= cap_d:
-                bottleneck = "P"
-                headroom_pct = ((cap_d - cap_p) / cap_d) * 100.0 if cap_d > 0 else 0.0
-            else:
-                bottleneck = "D"
-                headroom_pct = ((cap_p - cap_d) / cap_p) * 100.0 if cap_p > 0 else 0.0
-            total_gpus = rp * cfg.gpus_per_node.p + rd * cfg.gpus_per_node.d
-            out_ceil = cap_cluster * tok_per_req_out
-            out_cons = out_ceil * discount
-            total_cons = cap_cluster * discount * (in_len + tok_per_req_out)
-            # Score: maximize per-GPU throughput, gently penalize large cluster complexity.
-            score = (out_ceil / total_gpus) * (1.0 - 0.015 * max(0, rp - 1))
-            candidates.append(
-                RatioCandidate(
-                    p_nodes=rp,
-                    d_nodes=rd,
-                    total_gpus=total_gpus,
-                    bottleneck=bottleneck,
-                    headroom_pct=round(headroom_pct, 1),
-                    cluster_qps_ceiling=round(cap_cluster, 3),
-                    cluster_qps_conservative=round(cap_cluster * discount, 3),
-                    output_tps_ceiling=round(out_ceil, 1),
-                    output_tps_conservative=round(out_cons, 1),
-                    output_tps_per_gpu_ceiling=round(out_ceil / total_gpus, 2),
-                    output_tps_per_gpu_conservative=round(out_cons / total_gpus, 2),
-                    total_tps_per_gpu_conservative=round(total_cons / total_gpus, 1),
-                    balance_score=round(score, 4),
-                )
+    for p_n, d_n in sorted(raw_pairs):
+        g = math.gcd(p_n, d_n)
+        red = (p_n // g, d_n // g)
+        if red in seen_ratios:
+            continue
+        seen_ratios.add(red)
+        rp, rd = red
+        cap_p = rp * p_qps
+        cap_d = rd * d_qps
+        cap_cluster = min(cap_p, cap_d)
+        if cap_p <= cap_d:
+            bottleneck = "P"
+            headroom_pct = ((cap_d - cap_p) / cap_d) * 100.0 if cap_d > 0 else 0.0
+        else:
+            bottleneck = "D"
+            headroom_pct = ((cap_p - cap_d) / cap_p) * 100.0 if cap_p > 0 else 0.0
+        total_gpus = rp * cfg.gpus_per_node.p + rd * cfg.gpus_per_node.d
+        out_ceil = cap_cluster * tok_per_req_out
+        out_cons = out_ceil * discount
+        total_cons = cap_cluster * discount * (in_len + tok_per_req_out)
+        # Score: maximize per-GPU throughput, gently penalize cluster scale symmetrically.
+        minor_side = min(rp, rd)
+        score = (out_ceil / total_gpus) * (1.0 - 0.015 * max(0, minor_side - 1))
+        candidates.append(
+            RatioCandidate(
+                p_nodes=rp,
+                d_nodes=rd,
+                total_gpus=total_gpus,
+                bottleneck=bottleneck,
+                headroom_pct=round(headroom_pct, 1),
+                cluster_qps_ceiling=round(cap_cluster, 3),
+                cluster_qps_conservative=round(cap_cluster * discount, 3),
+                output_tps_ceiling=round(out_ceil, 1),
+                output_tps_conservative=round(out_cons, 1),
+                output_tps_per_gpu_ceiling=round(out_ceil / total_gpus, 2),
+                output_tps_per_gpu_conservative=round(out_cons / total_gpus, 2),
+                total_tps_per_gpu_conservative=round(total_cons / total_gpus, 1),
+                balance_score=round(score, 4),
             )
+        )
 
     candidates.sort(key=lambda c: (-c.balance_score, c.total_gpus))
     recommended = candidates[0] if candidates else None

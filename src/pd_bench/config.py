@@ -99,7 +99,7 @@ class PSweepConfig:
 @dataclass
 class DSweepConfig:
     concurrency: List[int] = field(default_factory=lambda: [16, 32, 48, 64, 96])
-    waves: int = 3                        # Steady-state waves: num_requests = max(waves * conc, min_requests)
+    waves: int = 4                        # Steady-state waves: num_requests = max(waves * conc, min_requests)
     min_requests: int = 36
     num_requests: Optional[int] = None    # Optional explicit override
     trim_warmup_frac: float = 0.20        # Trim first 20% of requests (warmup ramp)
@@ -239,7 +239,7 @@ def _parse_d_sweep(raw: Dict[str, Any], default_conc: List[int]) -> DSweepConfig
         raise ValueError("concurrency must be a non-empty list of positive integers")
     return DSweepConfig(
         concurrency=conc_list,
-        waves=int(raw.get("waves", 3)),
+        waves=int(raw.get("waves", 4)),
         min_requests=int(raw.get("min_requests", 36)),
         num_requests=int(raw["num_requests"]) if raw.get("num_requests") is not None else None,
         trim_warmup_frac=float(raw.get("trim_warmup_frac", 0.20)),
