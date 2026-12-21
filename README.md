@@ -21,8 +21,8 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 
 - **Standard `/v1/chat/completions` traffic**: Builds coherent natural-text prompts calibrated locally via `tokenizer_path` so chat templates and token lengths match real serving traffic.
 - **Two-stage P sizing and steady-state D sweeps**:
-  1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%`) to find peak QPS (`Q_max`).
-  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`, auto-extending if all points pass/fail and bisecting wide PASS/FAIL gaps.
+  1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%` and stops early on `>= 2×` TTFT SLA queueing or `max_running_requests`).
+  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop Poisson arrival across `0.60×–1.15× Q_max`, auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
   3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(3 × conc, 36)` requests), auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
@@ -69,7 +69,8 @@ See [`configs/suite_example.yaml`](configs/suite_example.yaml) for a multi-scena
 ### 3. Run
 
 ```bash
-pd-bench -c my_model.yaml
+cd pd-bench
+PYTHONPATH=src python3 -m pd_bench -c my_model.yaml
 ```
 
 For multi-scenario YAML files, select a scenario with `-s`:

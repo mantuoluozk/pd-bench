@@ -67,9 +67,13 @@ def test_p_probe_auto_double_and_stop():
     ok, reason = should_continue_p_probe(2.5, _mk_summary(qps=2.58), next_conc=64, max_probe_conc=128)
     assert ok is False and "plateaued" in reason
 
+    # Severe TTFT blowup (>= 2x SLA) stops probe even if QPS grew
+    ok, reason = should_continue_p_probe(2.0, _mk_summary(qps=3.0), next_conc=64, max_probe_conc=128, ttft_rules={"mean": 50.0})
+    assert ok is False and "severe queueing" in reason
+
     # Ceiling reached
     ok, reason = should_continue_p_probe(2.0, _mk_summary(qps=3.0), next_conc=256, max_probe_conc=128)
-    assert ok is False and "ceiling" in reason
+    assert ok is False and "ceiling" in reason and "max-running-requests" in reason
 
     # Invalid stops immediately
     ok, _ = should_continue_p_probe(2.0, _mk_summary(qps=3.0, valid=False, flags="KV_RETRACTION(1)"), next_conc=64, max_probe_conc=128)
@@ -92,13 +96,18 @@ def test_rps_auto_expand_and_bisect():
     nxt, reason = next_boundary_rps(s_fail)
     assert nxt is not None and nxt < 4.0 and "downward" in reason
 
-    # Wide PASS/FAIL gap -> bisect midpoint
-    s_gap = [_mk_summary(rps=2.0, sla_pass=True), _mk_summary(rps=4.0, sla_pass=False)]
+    # Single FAIL above PASS -> confirm with another higher point first
+    s_one_fail = [_mk_summary(rps=3.0, sla_pass=True), _mk_summary(rps=3.25, sla_pass=False)]
+    nxt, reason = next_boundary_rps(s_one_fail)
+    assert nxt is not None and nxt > 3.25 and "1/2" in reason
+
+    # Two confirmed FAILs + wide PASS/FAIL gap -> bisect midpoint
+    s_gap = [_mk_summary(rps=2.0, sla_pass=True), _mk_summary(rps=4.0, sla_pass=False), _mk_summary(rps=4.5, sla_pass=False)]
     nxt, reason = next_boundary_rps(s_gap)
     assert nxt is not None and 2.0 < nxt < 4.0 and "midpoint" in reason
 
-    # Tight bracket -> stop
-    s_tight = [_mk_summary(rps=3.0, sla_pass=True), _mk_summary(rps=3.25, sla_pass=False)]
+    # Tight bracket with 2 confirmed FAILs -> stop
+    s_tight = [_mk_summary(rps=3.0, sla_pass=True), _mk_summary(rps=3.25, sla_pass=False), _mk_summary(rps=3.5, sla_pass=False)]
     nxt, _ = next_boundary_rps(s_tight)
     assert nxt is None
 

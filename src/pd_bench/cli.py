@@ -80,23 +80,37 @@ def _print_scenarios(config_path: str) -> int:
     return 0
 
 
+def _ttft_blowup_reason(summary: StepSummary, ttft_rules: dict, factor: float = 2.0) -> Optional[str]:
+    for metric, limit in ttft_rules.items():
+        actual = getattr(summary, f"ttft_{metric}", 0.0)
+        if actual >= limit * factor:
+            return f"ttft_{metric}={actual:.0f}ms >= {factor:g}x SLA ({limit:g}ms)"
+    return None
+
+
 def should_continue_p_probe(
     prev_best_qps: float,
     cur_summary: StepSummary,
     next_conc: int,
     max_probe_conc: int,
     plateau_ratio: float = 0.05,
+    ttft_rules: Optional[dict] = None,
+    ttft_stop_factor: float = 2.0,
 ) -> tuple[bool, str]:
     """Decide whether P Stage-1 concurrency probe should double further."""
     if cur_summary.successful_requests == 0:
         return False, "no successful requests"
     if not cur_summary.valid:
         return False, f"invalid point ({cur_summary.flags})"
+    if ttft_rules:
+        blowup = _ttft_blowup_reason(cur_summary, ttft_rules, factor=ttft_stop_factor)
+        if blowup:
+            return False, f"severe queueing ({blowup})"
     if prev_best_qps > 0 and cur_summary.qps <= prev_best_qps * (1.0 + plateau_ratio):
         gain = ((cur_summary.qps / prev_best_qps) - 1.0) * 100.0
         return False, f"QPS plateaued ({gain:+.1f}% <= {plateau_ratio*100:.0f}%)"
     if next_conc > max_probe_conc:
-        return False, f"reached probe concurrency ceiling ({max_probe_conc})"
+        return False, f"reached max_running_requests/probe ceiling ({max_probe_conc}) while QPS is still scaling — consider increasing --max-running-requests on P"
     return True, "QPS still scaling"
 
 
@@ -104,38 +118,45 @@ def next_boundary_rps(
     summaries: List[StepSummary],
     max_extra_steps: int = 6,
     extra_used: int = 0,
+    min_consec_fails: int = 2,
 ) -> tuple[Optional[float], str]:
-    """Auto-expand or bisect P Stage-2 RPS sweep until both PASS and FAIL are bracketed."""
+    """Auto-expand or bisect P Stage-2 RPS sweep until PASS and `min_consec_fails` FAILs are confirmed."""
     valid = [s for s in summaries if s.valid and s.target_rps is not None]
     if not valid or extra_used >= max_extra_steps:
         return None, ""
     tried = {round(float(s.target_rps), 4) for s in summaries if s.target_rps is not None}
-    passing = [s for s in valid if s.sla_pass]
-    failing = [s for s in valid if not s.sla_pass]
+    ordered = sorted(valid, key=lambda s: float(s.target_rps))
+    passing = [s for s in ordered if s.sla_pass]
+    failing = [s for s in ordered if not s.sla_pass]
 
-    # Case 1: All PASS -> extend upward to find SLA ceiling.
-    if passing and not failing:
-        max_s = max(passing, key=lambda s: float(s.target_rps))
-        if "CLIENT_BOTTLENECK" in max_s.flags:
-            return None, "client send bottleneck reached"
-        sorted_rps = sorted(float(s.target_rps) for s in valid)
-        step = (sorted_rps[-1] - sorted_rps[-2]) if len(sorted_rps) >= 2 else max(0.25, sorted_rps[-1] * 0.2)
-        cand = _round_rps(sorted_rps[-1] + max(0.25, step))
-        if cand <= sorted_rps[-1]:
-            cand = round(sorted_rps[-1] + max(0.1, sorted_rps[-1] * 0.15), 2)
-        if round(cand, 4) in tried:
-            return None, ""
-        return cand, f"all points PASS so far; extending upward to rps={cand:g}"
+    # Count consecutive trailing FAILs above the highest PASS point to avoid stopping on a single spike.
+    if passing:
+        best_p = max(float(s.target_rps) for s in passing)
+        high_fails = [s for s in ordered if float(s.target_rps) > best_p and not s.sla_pass]
+        if len(high_fails) < min_consec_fails:
+            max_s = ordered[-1]
+            if "CLIENT_BOTTLENECK" in max_s.flags:
+                return None, "client send bottleneck reached"
+            sorted_rps = [float(s.target_rps) for s in ordered]
+            step = (sorted_rps[-1] - sorted_rps[-2]) if len(sorted_rps) >= 2 else max(0.25, sorted_rps[-1] * 0.2)
+            cand = _round_rps(sorted_rps[-1] + max(0.25, step))
+            if cand <= sorted_rps[-1]:
+                cand = round(sorted_rps[-1] + max(0.1, sorted_rps[-1] * 0.15), 2)
+            if round(cand, 4) in tried:
+                return None, ""
+            if not high_fails:
+                return cand, f"all points PASS so far; extending upward to rps={cand:g}"
+            return cand, f"only {len(high_fails)}/{min_consec_fails} FAIL above PASS; confirming upper boundary at rps={cand:g}"
 
-    # Case 2: All FAIL -> step downward to find a passing point.
+    # All FAIL -> step downward to find a passing point.
     if failing and not passing:
-        min_rps = min(float(s.target_rps) for s in valid)
+        min_rps = min(float(s.target_rps) for s in ordered)
         cand = _round_rps(min_rps * 0.70)
         if cand >= min_rps or cand <= 0.05 or round(cand, 4) in tried:
             return None, ""
         return cand, f"all points FAIL so far; stepping downward to rps={cand:g}"
 
-    # Case 3: Both PASS and FAIL exist -> refine once if the gap is wide (>25%).
+    # Both PASS and confirmed FAILs exist -> refine once if the gap is wide (>25%).
     best_p = max(float(s.target_rps) for s in passing)
     first_f = min((float(s.target_rps) for s in failing if float(s.target_rps) > best_p), default=None)
     if first_f is not None and (first_f - best_p) / max(1e-6, best_p) > 0.25:
@@ -262,12 +283,13 @@ async def _run_p_stage(
             # Auto-double if user's initial list ends while QPS is still growing!
             if idx == len(probe_concs):
                 next_c = conc * 2
-                keep_going, reason = should_continue_p_probe(prev_best, summary, next_c, max_probe_conc)
+                keep_going, reason = should_continue_p_probe(prev_best, summary, next_c, max_probe_conc, ttft_rules=cfg.sla.ttft_ms)
                 if keep_going:
                     print(f"[AUTO] {reason}; extending probe to conc={next_c}")
                     probe_concs.append(next_c)
                 else:
-                    print(f"[STOP] Probe ended: {reason}")
+                    tag = "[WARN]" if "consider increasing" in reason else "[STOP]"
+                    print(f"{tag} Probe ended: {reason}")
         rps_list = derive_rps_sweep(probe_qps, points=cfg.sweep.p.rps_points)
         print(f"--> Derived Stage-2 RPS list from peak QPS {best_qps:.2f}: {rps_list}")
 
