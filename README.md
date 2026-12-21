@@ -120,6 +120,7 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 | Command | Purpose |
 | :--- | :--- |
 | `python3 run.py -c configs/suite_example.yaml --list` | List scenarios defined in a YAML file |
+| `python3 run.py -c configs/suite_example.yaml --all` | Smart batch mode: runs all scenarios matching P's current cache state (2 runs, 1 P restart) |
 | `python3 run.py -c my.yaml --only check` | Run preflight health and server-flag checks only |
 | `python3 run.py -c my.yaml --only p` / `d` / `single` | Run a single stage |
 | `python3 run.py -c my.yaml --only calc --raw` | Re-evaluate SLA from `raw/*.jsonl` and `*.meta.json` |

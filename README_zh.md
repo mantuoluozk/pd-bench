@@ -120,6 +120,7 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 | 命令 | 用途 |
 | :--- | :--- |
 | `python3 run.py -c configs/suite_example.yaml --list` | 列出配置文件中的全部场景 |
+| `python3 run.py -c configs/suite_example.yaml --all` | 智能批跑：按当前 P 缓存状态自动分 2 批跑完所有场景（仅重启 1 次 P）并汇总总表 |
 | `python3 run.py -c my.yaml --only check` | 仅执行连通性与服务端参数检查 |
 | `python3 run.py -c my.yaml --only p` / `d` / `single` | 单独运行某一阶段 |
 | `python3 run.py -c my.yaml --only calc --raw` | 变更 SLA 后基于 `raw/*.jsonl` 与 `*.meta.json` 离线重算 |

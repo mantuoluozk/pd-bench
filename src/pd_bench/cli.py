@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import datetime as dt
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import aiohttp
 
@@ -555,6 +555,145 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
     return _run_calc(cfg, p_csv, d_csv, use_raw=False, report_dir=args.report_dir)
 
 
+
+
+def plan_batch_actions(
+    scenarios: List[BenchConfig],
+    p_cache_disabled: bool,
+    existing_p: Dict[str, bool],
+    existing_d: Dict[str, bool],
+) -> List[tuple[BenchConfig, str, str]]:
+    """Decide what action (`p`, `d_calc`, `pd_calc`, `skip`) to run for each scenario under `--all`."""
+    plan: List[tuple[BenchConfig, str, str]] = []
+    for sc in scenarios:
+        has_p = existing_p.get(sc.scenario_name, False)
+        has_d = existing_d.get(sc.scenario_name, False)
+        if sc.mode == "single":
+            plan.append((sc, "skip", "mode=single (run separately on single-node server with -s)"))
+            continue
+        if p_cache_disabled:
+            if sc.workload.p_cache_hit == 0.0:
+                if has_p:
+                    plan.append((sc, "skip", "no-cache P already completed"))
+                else:
+                    plan.append((sc, "p", "no-cache P benchmark"))
+            else:
+                plan.append((sc, "skip", f"requires P prefix cache ({sc.workload.p_cache_hit:.0%}); P currently has --disable-radix-cache"))
+        else:
+            if sc.mode == "p_only":
+                if sc.workload.p_cache_hit == 0.0:
+                    plan.append((sc, "skip", "requires P --disable-radix-cache"))
+                elif has_p:
+                    plan.append((sc, "skip", "p_only already completed"))
+                else:
+                    plan.append((sc, "p", "cached p_only benchmark"))
+            elif sc.workload.p_cache_hit == 0.0:
+                if not has_p:
+                    plan.append((sc, "skip", "missing no-cache P result; run --all with P --disable-radix-cache first"))
+                elif has_d:
+                    plan.append((sc, "calc", "P & D results exist; computing sizing"))
+                else:
+                    plan.append((sc, "d_calc", "P exists; running D + sizing"))
+            else:
+                if has_p and has_d:
+                    plan.append((sc, "calc", "P & D results exist; computing sizing"))
+                elif has_p:
+                    plan.append((sc, "d_calc", "P exists; running D + sizing"))
+                else:
+                    plan.append((sc, "pd_calc", "full cached P -> D -> sizing"))
+    return plan
+
+
+async def _run_all(config_path: str, args: argparse.Namespace) -> int:
+    sc_infos = list_scenarios(config_path)
+    configs = [load_config(config_path, scenario=s.name) for s in sc_infos]
+    if args.output_dir:
+        for c in configs:
+            c.output_dir = args.output_dir
+
+    # Detect current P radix-cache state once
+    p_disabled = False
+    conn = aiohttp.TCPConnector(limit=0)
+    async with aiohttp.ClientSession(connector=conn) as session:
+        if configs and configs[0].endpoints.p_metrics:
+            from .metrics import fetch_server_info
+            p_info = await fetch_server_info(session, configs[0].endpoints.p_metrics)
+            if isinstance(p_info, dict) and p_info.get("disable_radix_cache") is True:
+                p_disabled = True
+
+        existing_p = {c.scenario_name: _find_latest_csv(c, "p") is not None for c in configs}
+        existing_d = {c.scenario_name: _find_latest_csv(c, "d") is not None for c in configs}
+        plan = plan_batch_actions(configs, p_disabled, existing_p, existing_d)
+
+        print(f"\n=== Batch Mode (--all) | P disable_radix_cache={p_disabled} ===")
+        for sc, act, reason in plan:
+            print(f"  - {sc.scenario_name:<26} -> {act:<8} ({reason})")
+
+        summary_rows = []
+        for sc, act, _ in plan:
+            if act == "skip":
+                continue
+            print(f"\n================ Scenario: {sc.scenario_name} ({act}) ================")
+            if act == "p":
+                ok, mid, max_r, _ = await _run_check(session, sc, role="p")
+                if ok or args.skip_check:
+                    await _run_p_stage(session, sc, mid, max_r)
+            elif act == "d_calc":
+                ok, mid, max_r, _ = await _run_check(session, sc, role="d")
+                if ok or args.skip_check:
+                    d_csv = await _run_conc_stage(session, sc, "d", mid, max_r)
+                    if d_csv:
+                        p_csv = _find_latest_csv(sc, "p")
+                        _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
+                        summary_rows.append((sc, p_csv, d_csv))
+            elif act == "pd_calc":
+                ok_p, mid, max_rp, _ = await _run_check(session, sc, role="p")
+                if ok_p or args.skip_check:
+                    p_csv = await _run_p_stage(session, sc, mid, max_rp)
+                    if p_csv:
+                        ok_d, mid_d, max_rd, _ = await _run_check(session, sc, role="d")
+                        if ok_d or args.skip_check:
+                            d_csv = await _run_conc_stage(session, sc, "d", mid_d or mid, max_rd)
+                            if d_csv:
+                                _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
+                                summary_rows.append((sc, p_csv, d_csv))
+            elif act == "calc":
+                p_csv = _find_latest_csv(sc, "p")
+                d_csv = _find_latest_csv(sc, "d")
+                _run_calc(sc, p_csv, d_csv, use_raw=args.raw, report_dir=None)
+                summary_rows.append((sc, p_csv, d_csv))
+
+    if p_disabled:
+        print(
+            "\n[NEXT] Batch 1 (no-cache P) finished.\n"
+            "       Restart P WITHOUT --disable-radix-cache, then re-run the same command:\n"
+            f"       python3 run.py -c {config_path} --all"
+        )
+    elif summary_rows:
+        out_md = Path(configs[0].output_dir) / "suite_summary.md"
+        lines = [
+            "# PD Suite Summary",
+            "",
+            "| Scenario | 1P QPS | 1D QPS | Recommended | Out tok/s/GPU (Cons. / Ceil.) |",
+            "| :--- | ---: | ---: | :--- | ---: |",
+        ]
+        for sc, p_csv, d_csv in summary_rows:
+            if not (p_csv and d_csv and p_csv.exists() and d_csv.exists()):
+                continue
+            try:
+                sz = compute_sizing(load_csv_rows(p_csv), load_csv_rows(d_csv), sc)
+                rec = sz.recommended
+                rec_s = f"{rec.p_nodes}P{rec.d_nodes}D ({rec.total_gpus} GPUs)" if rec else "-"
+                out_s = f"{rec.output_tps_per_gpu_conservative:.1f} / {rec.output_tps_per_gpu_ceiling:.1f}" if rec else "-"
+                lines.append(f"| {sc.scenario_name} | {sz.p_qps:.2f} | {sz.d_qps:.2f} | {rec_s} | {out_s} |")
+            except Exception as exc:
+                lines.append(f"| {sc.scenario_name} | - | - | error: {exc} | - |")
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"\nSaved suite summary: {out_md}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pd-bench",
@@ -563,6 +702,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-c", "--config", required=True, help="Path to YAML config file")
     p.add_argument("-s", "--scenario", default=None, help="Scenario name (when YAML defines multiple)")
     p.add_argument("--list", action="store_true", help="List scenarios in YAML and exit")
+    p.add_argument("--all", action="store_true", help="Smart batch mode: run all scenarios matching current P cache state")
     p.add_argument(
         "--only",
         choices=("check", "p", "d", "single", "calc"),
@@ -583,6 +723,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.list:
         return _print_scenarios(args.config)
+    if args.all:
+        return asyncio.run(_run_all(args.config, args))
     cfg = load_config(args.config, scenario=args.scenario)
     if args.output_dir:
         cfg.output_dir = args.output_dir

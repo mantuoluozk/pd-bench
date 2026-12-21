@@ -128,3 +128,22 @@ def test_conc_auto_expand():
     s_fail = [_mk_summary(role="d", conc=16, sla_pass=False), _mk_summary(role="d", conc=32, sla_pass=False)]
     nxt, _ = next_boundary_conc(s_fail, max_conc=128)
     assert nxt == 8
+
+
+def test_plan_batch_actions_two_pass_flow():
+    from pd_bench.cli import plan_batch_actions
+    from pd_bench.config import BenchConfig, EndpointsConfig, WorkloadConfig
+
+    ep = EndpointsConfig(router="http://127.0.0.1:30000")
+    sc_nc = BenchConfig(ep, workload=WorkloadConfig(p_cache_hit=0.0, allow_fake_prompt=True), scenario_name="nc", mode="pd")
+    sc_c = BenchConfig(ep, workload=WorkloadConfig(p_cache_hit=0.9, allow_fake_prompt=True), scenario_name="cached", mode="pd")
+    sc_po = BenchConfig(ep, workload=WorkloadConfig(p_cache_hit=0.9, allow_fake_prompt=True), scenario_name="po", mode="p_only")
+    sc_s = BenchConfig(ep, workload=WorkloadConfig(p_cache_hit=0.0, allow_fake_prompt=True), scenario_name="single", mode="single")
+
+    # Pass 1: P has --disable-radix-cache -> only runs no-cache P
+    p1 = {sc.scenario_name: act for sc, act, _ in plan_batch_actions([sc_nc, sc_c, sc_po, sc_s], True, {}, {})}
+    assert p1 == {"nc": "p", "cached": "skip", "po": "skip", "single": "skip"}
+
+    # Pass 2: P restarted WITHOUT --disable-radix-cache, nc already has P CSV -> runs nc d_calc, cached pd_calc, po p
+    p2 = {sc.scenario_name: act for sc, act, _ in plan_batch_actions([sc_nc, sc_c, sc_po, sc_s], False, {"nc": True}, {})}
+    assert p2 == {"nc": "d_calc", "cached": "pd_calc", "po": "p", "single": "skip"}
