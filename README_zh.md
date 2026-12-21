@@ -149,13 +149,15 @@ Ratio       GPUs    Bot   QPS(cons/ceil)     Out(tok/s/GPU)   Total(tok/s/GPU)
 
 | 标记 | 含义 |
 | :--- | :--- |
-| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | Prometheus 缓存命中率偏离目标范围 |
+| `CACHE_HIT_MISMATCH` / `CACHE_COUNTER_MISSING` / `UNEXPECTED_CACHE_HIT` | Prometheus 缓存命中率偏离或指标缺失（未验证） |
+| `MISSING_TTFT_SAMPLES` / `MISSING_TPOT_SAMPLES` | 配置了 SLA 但有效样本为空 |
+| `CLIENT_BOTTLENECK` | 信号量排队后的实际 HTTP 发出速率低于目标 RPS 的 95% |
 | `MAX_RUNNING_CAPPED` | 服务端 `max_running_requests < 目标并发` |
 | `CONC_NOT_SATURATED` | 客户端平均在途并发低于目标阈值 |
 | `KV_RETRACTION` | `sglang:num_retracted_requests_total` 增长 |
 | `TRANSFER_FAILED` | Bootstrap 或 KV 传输失败计数增长 |
 | `ERROR_RATE_HIGH` | 请求错误率超过 2% |
-| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | 阶段摘要中的告警提示 |
+| `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | 阶段摘要中的告警提示 |
 
 <details>
 <summary><b>高级可选配置项</b></summary>

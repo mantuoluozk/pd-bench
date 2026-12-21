@@ -149,13 +149,15 @@ Rows that fail hard checks are marked `INVALID`, excluded from ratio sizing, and
 
 | Flag | Meaning |
 | :--- | :--- |
-| `CACHE_HIT_MISMATCH` / `UNEXPECTED_CACHE_HIT` | Prometheus cache hit rate deviated from target |
+| `CACHE_HIT_MISMATCH` / `CACHE_COUNTER_MISSING` / `UNEXPECTED_CACHE_HIT` | Prometheus cache hit rate deviated or counter missing |
+| `MISSING_TTFT_SAMPLES` / `MISSING_TPOT_SAMPLES` | Required SLA metric had zero valid samples |
+| `CLIENT_BOTTLENECK` | Actual HTTP send rate (post-semaphore) fell below 95% of target RPS |
 | `MAX_RUNNING_CAPPED` | Server `max_running_requests < target_concurrency` |
 | `CONC_NOT_SATURATED` | Mean in-flight concurrency stayed below target threshold |
 | `KV_RETRACTION` | `sglang:num_retracted_requests_total` increased |
 | `TRANSFER_FAILED` | Bootstrap or KV transfer error counter increased |
 | `ERROR_RATE_HIGH` | Request error rate exceeded 2% |
-| `CLIENT_BOTTLENECK` / `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | Warnings surfaced in step summaries |
+| `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | Warnings surfaced in step summaries |
 
 <details>
 <summary><b>Advanced YAML options</b> (optional)</summary>

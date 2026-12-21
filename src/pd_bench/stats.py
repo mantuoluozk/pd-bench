@@ -96,7 +96,8 @@ class StepSummary:
     qps: float
     goodput_qps: float
     goodput_pct: float
-    send_rps: float
+    scheduled_rps: float
+    actual_send_rps: float
     input_throughput: float
     output_throughput: float
     actual_concurrency: float
@@ -163,9 +164,14 @@ def aggregate_step(
 
     qps = len(ok_recs) / win_dur if win_dur > 0 else 0.0
     if send_duration_s and send_duration_s > 0:
-        send_rps = len(records) / send_duration_s
+        scheduled_rps = len(records) / send_duration_s
     else:
-        send_rps = total / win_dur if win_dur > 0 else 0.0
+        scheduled_rps = total / win_dur if win_dur > 0 else 0.0
+    if len(records) >= 2:
+        send_span = max(r.t_send for r in records) - min(r.t_send for r in records)
+        actual_send_rps = (len(records) - 1) / send_span if send_span > 1e-6 else scheduled_rps
+    else:
+        actual_send_rps = scheduled_rps
 
     total_in = sum(r.prompt_tokens for r in ok_recs)
     total_out = sum(r.completion_tokens for r in ok_recs)
@@ -208,23 +214,32 @@ def aggregate_step(
     goodput_qps = good_count / win_dur if win_dur > 0 else 0.0
 
     violations: List[str] = []
+    flags: List[str] = []
+    if not ok_recs:
+        flags.append("NO_SUCCESS")
+
+    missing_ttft = role in ("p", "single") and bool(cfg.sla.ttft_ms) and not ttft_vals
+    missing_tpot = role in ("d", "single") and bool(cfg.sla.tpot_ms) and not tpot_vals
+    if missing_ttft:
+        flags.append("MISSING_TTFT_SAMPLES")
+        violations.append("ttft: no valid samples")
+    if missing_tpot:
+        flags.append("MISSING_TPOT_SAMPLES")
+        violations.append("tpot: no valid samples")
+
     if role == "p":
         ok_p, v_p = evaluate_sla(ttft, cfg.sla.ttft_ms, headroom_ms=cfg.sizing.kv_transfer_headroom_ms, label_prefix="ttft_")
-        sla_pass = ok_p
+        sla_pass = ok_p and not missing_ttft
         violations.extend(v_p)
     elif role == "d":
         ok_d, v_d = evaluate_sla(tpot, cfg.sla.tpot_ms, label_prefix="tpot_")
-        sla_pass = ok_d
+        sla_pass = ok_d and not missing_tpot
         violations.extend(v_d)
     else:
         ok_p, v_p = evaluate_sla(ttft, cfg.sla.ttft_ms, label_prefix="ttft_")
         ok_d, v_d = evaluate_sla(tpot, cfg.sla.tpot_ms, label_prefix="tpot_")
-        sla_pass = ok_p and ok_d
+        sla_pass = ok_p and ok_d and not missing_ttft and not missing_tpot
         violations.extend(v_p + v_d)
-
-    flags: List[str] = []
-    if not ok_recs:
-        flags.append("NO_SUCCESS")
     if err_rate > cfg.workload.max_error_rate:
         flags.append(f"ERROR_RATE_HIGH({err_rate:.1%})")
 
@@ -275,8 +290,8 @@ def aggregate_step(
                     flags.append(f"UNEXPECTED_CACHE_HIT({actual_hit:.3f})")
 
     if role == "p" and target_rps is not None and target_rps > 0:
-        if send_rps < 0.95 * target_rps:
-            flags.append(f"CLIENT_BOTTLENECK({send_rps:.2f}<{target_rps:.2f})")
+        if actual_send_rps < 0.95 * target_rps:
+            flags.append(f"CLIENT_BOTTLENECK({actual_send_rps:.2f}<{target_rps:.2f})")
 
     if role in ("d", "single") and target_concurrency > 0:
         if server_max_running is not None and server_max_running < target_concurrency:
@@ -289,9 +304,13 @@ def aggregate_step(
 
     hard_prefixes = (
         "NO_SUCCESS",
+        "MISSING_TTFT_SAMPLES",
+        "MISSING_TPOT_SAMPLES",
         "ERROR_RATE_HIGH",
+        "CACHE_COUNTER_MISSING",
         "CACHE_HIT_MISMATCH",
         "UNEXPECTED_CACHE_HIT",
+        "CLIENT_BOTTLENECK",
         "MAX_RUNNING_CAPPED",
         "CONC_NOT_SATURATED",
         "KV_RETRACTION",
@@ -312,7 +331,8 @@ def aggregate_step(
         qps=round(qps, 4),
         goodput_qps=round(goodput_qps, 4),
         goodput_pct=round(goodput_pct, 2),
-        send_rps=round(send_rps, 4),
+        scheduled_rps=round(scheduled_rps, 4),
+        actual_send_rps=round(actual_send_rps, 4),
         input_throughput=round(in_tps, 2),
         output_throughput=round(out_tps, 2),
         actual_concurrency=round(actual_conc, 2),

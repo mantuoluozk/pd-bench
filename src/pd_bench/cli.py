@@ -310,7 +310,7 @@ async def _run_p_stage(
         )
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
-        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.send_rps if s.send_rps > 0 else None), builder.effective_hit_rate)
+        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.scheduled_rps if s.scheduled_rps > 0 else None), builder.effective_hit_rate)
         append_summary_csv(csv_path, s)
         print(format_step_line(s))
         summaries.append(s)
@@ -388,7 +388,7 @@ async def _run_conc_stage(
         )
         req_offset += len(records) + 1
         write_raw_jsonl(raw_path, records)
-        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.send_rps if s.send_rps > 0 else None), builder.effective_hit_rate)
+        write_step_meta(raw_path, delta, server_max_running, s.window_duration_s if s.role != 'p' else (len(records) / s.scheduled_rps if s.scheduled_rps > 0 else None), builder.effective_hit_rate)
         append_summary_csv(csv_path, s)
         print(format_step_line(s))
         summaries.append(s)

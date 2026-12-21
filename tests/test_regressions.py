@@ -24,7 +24,7 @@ def test_send_rps_uses_all_sent_records_not_just_steady():
         for i in range(10)
     ]
     s = aggregate_step("p", recs, target_rps=1.0, target_concurrency=16, cfg=cfg, send_duration_s=10.0)
-    assert s.send_rps == 1.0
+    assert s.scheduled_rps == 1.0 and abs(s.actual_send_rps - 1.0) < 1e-6
     assert "CLIENT_BOTTLENECK" not in s.flags
 
 
@@ -121,3 +121,40 @@ def test_goodput_and_uniform_arrival_config(tmp_path):
     s = aggregate_step("p", recs, target_rps=2.0, target_concurrency=16, cfg=cfg, send_duration_s=2.0)
     assert s.goodput_pct == 75.0
     assert s.goodput_qps > 0
+
+
+def test_empty_tpot_samples_never_pass_sla():
+    """Regression: 200 OK responses with only 1 token (tpot_ms=None) must FAIL SLA and be INVALID."""
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        workload=WorkloadConfig(input_len=100, output_len=16, p_cache_hit=0.0, allow_fake_prompt=True),
+        sla=SLAConfig(tpot_ms={"mean": 20.0}),
+    )
+    recs = [
+        RequestRecord(i, float(i), float(i) + 0.1, float(i) + 0.12, 100, 100, 1, 16, 0, 100.0, None, 120.0, success=True)
+        for i in range(4)
+    ]
+    s = aggregate_step("d", recs, None, 4, cfg)
+    assert s.sla_pass is False
+    assert s.valid is False
+    assert "MISSING_TPOT_SAMPLES" in s.flags
+
+
+def test_cache_counter_missing_and_semaphore_bottleneck_are_invalid():
+    """Regression: missing cache counter and post-semaphore dispatch slowdown must mark INVALID."""
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000", p_metrics="http://127.0.0.1:32024"),
+        workload=WorkloadConfig(input_len=100, output_len=1, p_cache_hit=0.90, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"mean": 500.0}),
+    )
+    # Scheduled in 2.0s (scheduled_rps=2.0 == target_rps=2.0), but semaphore delayed real HTTP t_send over 6.0s (actual_send_rps=0.5)!
+    recs = [
+        RequestRecord(i, i * 2.0, i * 2.0 + 0.1, i * 2.0 + 0.12, 100, 100, 1, 1, None, 100.0, None, 120.0, success=True)
+        for i in range(4)
+    ]
+    s = aggregate_step("p", recs, target_rps=2.0, target_concurrency=4, cfg=cfg, send_duration_s=2.0)
+    assert s.scheduled_rps == 2.0
+    assert s.actual_send_rps == 0.5
+    assert s.valid is False
+    assert "CLIENT_BOTTLENECK" in s.flags
+    assert "CACHE_COUNTER_MISSING" in s.flags
