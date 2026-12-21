@@ -45,7 +45,11 @@ git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
 ```
 
-SGLang 容器内通常已预装 `aiohttp`、`PyYAML` 和 `transformers`，无需任何安装即可直接运行。（若在未预装依赖的独立裸机客户端上运行，执行 `pip install -e ".[tokenizer]"`；需要 PNG 图表或跑测试可加 `plot` / `dev`。）
+SGLang 容器内通常已预装 `aiohttp`、`PyYAML` 和 `transformers`，无需任何安装即可直接运行。如果在未预装依赖的裸机客户端上运行，一条命令安装全部依赖：
+
+```bash
+pip install -e ".[all]"
+```
 
 ### 2. 配置（`my_model.yaml`）
 

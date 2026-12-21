@@ -45,7 +45,11 @@ git clone https://github.com/mantuoluozk/pd-bench.git
 cd pd-bench
 ```
 
-Inside an SGLang container, `aiohttp`, `PyYAML`, and `transformers` are normally pre-installed—no installation is required. (On a bare machine without them, run `pip install -e ".[tokenizer]"`; add `plot` / `dev` for PNG charts and `pytest`.)
+Inside an SGLang container, `aiohttp`, `PyYAML`, and `transformers` are normally pre-installed—no installation is required. On a bare machine without them, install all optional dependencies with one command:
+
+```bash
+pip install -e ".[all]"
+```
 
 ### 2. Config (`my_model.yaml`)
 
