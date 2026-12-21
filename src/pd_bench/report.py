@@ -139,9 +139,14 @@ def plot_role_rows(
         return str(v).strip().lower() in ("true", "1", "yes", "")
 
     if role == "p":
-        x_key, x_lbl = "qps", "QPS (req/s)"
+        has_target_rps = any(r.get("target_rps") not in (None, "") for r in rows)
+        if has_target_rps:
+            x_key, x_lbl = "target_rps", "Target RPS (req/s)"
+            stem, title = "p_ttft_vs_rps", f"[{cfg.scenario_name}] P-node TTFT vs Target RPS"
+        else:
+            x_key, x_lbl = "qps", "QPS (req/s)"
+            stem, title = "p_ttft_vs_qps", f"[{cfg.scenario_name}] P-node TTFT vs QPS"
         prefix, y_lbl = "ttft", "TTFT (ms)"
-        stem, title = "p_ttft_vs_qps", f"[{cfg.scenario_name}] P-node TTFT vs QPS"
         rules = cfg.sla.ttft_ms
     else:
         x_key = (
@@ -280,3 +285,25 @@ def print_sizing_console(sizing: SizingResult, scenario_name: str = "") -> None:
     print("-" * 92)
     for n in sizing.notes:
         print(f"Note: {n}")
+
+
+def write_combined_csv(
+    out_path: Path,
+    scenario_name: str,
+    p_rows: List[Dict[str, Any]],
+    d_rows: List[Dict[str, Any]],
+) -> Path:
+    """Write all P and D rows into a single Excel-friendly summary.csv."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fields = ["scenario"] + CSV_FIELDS
+    with out_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        for role_tag, rows in (("p", p_rows), ("d", d_rows)):
+            for r in rows:
+                row_out = {k: r.get(k, "") for k in fields}
+                row_out["scenario"] = scenario_name
+                if not row_out.get("role"):
+                    row_out["role"] = role_tag
+                writer.writerow(row_out)
+    return out_path

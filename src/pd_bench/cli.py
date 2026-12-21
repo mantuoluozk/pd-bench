@@ -22,6 +22,7 @@ from .report import (
     plot_role_rows,
     print_sizing_console,
     write_raw_jsonl,
+    write_combined_csv,
     write_sizing_report,
     write_step_meta,
 )
@@ -483,9 +484,11 @@ def _run_calc(cfg: BenchConfig, p_csv: Optional[Path], d_csv: Optional[Path], us
     charts = []
     charts.extend(plot_role_rows(p_rows, "p", cfg, charts_dir))
     charts.extend(plot_role_rows(d_rows, "d", cfg, charts_dir))
+    summary_csv = write_combined_csv(out_dir / "summary.csv", cfg.scenario_name, p_rows, d_rows)
     report_md = out_dir / "report.md"
     write_sizing_report(report_md, sizing, cfg, str(p_path), str(d_path), chart_paths=charts)
     print(f"\nSaved report: {report_md}")
+    print(f"Saved CSV   : {summary_csv}")
     for cp in charts:
         print(f"Saved chart : {cp}")
     return 0
