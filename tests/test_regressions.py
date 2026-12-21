@@ -158,3 +158,22 @@ def test_cache_counter_missing_and_semaphore_bottleneck_are_invalid():
     assert s.valid is False
     assert "CLIENT_BOTTLENECK" in s.flags
     assert "CACHE_COUNTER_MISSING" in s.flags
+
+
+def test_tp_replicated_gauges_not_multiplied_by_tp_size():
+    """Regression: SGLang exports num_running_reqs/token_usage per tp_rank; must not sum across ranks."""
+    from pd_bench.metrics import MetricsSnapshot
+
+    prom = "\n".join(
+        [
+            f'sglang:num_running_reqs{{engine_type="prefill",tp_rank="{r}"}} 1.0'
+            for r in range(8)
+        ]
+        + [
+            f'sglang:token_usage{{engine_type="prefill",tp_rank="{r}"}} 0.25'
+            for r in range(8)
+        ]
+    )
+    snap = MetricsSnapshot.from_text(prom, engine_type="prefill")
+    assert snap.running_reqs == 1.0
+    assert snap.token_usage == 0.25

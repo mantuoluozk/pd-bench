@@ -74,21 +74,46 @@ def parse_prometheus_text(text: str) -> List[PromSample]:
     return samples
 
 
+def _filter_engine(samples: List[PromSample], name: str, engine_type: Optional[str]) -> List[PromSample]:
+    matched = [s for s in samples if s.name == name]
+    if not matched:
+        return []
+    if engine_type is not None:
+        filtered = [s for s in matched if s.labels.get("engine_type") == engine_type]
+        if filtered:
+            return filtered
+        if any("engine_type" in s.labels for s in matched):
+            return []
+    return matched
+
+
 def sum_metric(
     samples: List[PromSample],
     name: str,
     engine_type: Optional[str] = None,
 ) -> Optional[float]:
-    matched = [s for s in samples if s.name == name]
+    matched = _filter_engine(samples, name, engine_type)
     if not matched:
         return None
-    if engine_type is not None:
-        filtered = [s for s in matched if s.labels.get("engine_type") == engine_type]
-        if filtered:
-            matched = filtered
-        elif any("engine_type" in s.labels for s in matched):
-            return None
     return sum(s.value for s in matched)
+
+
+def gauge_metric(
+    samples: List[PromSample],
+    name: str,
+    engine_type: Optional[str] = None,
+) -> Optional[float]:
+    """Aggregate TP/CP-replicated gauges without multiplying by tp_size.
+
+    SGLang exports one series per rank (e.g. tp_rank="0".."7") with identical queue/running/usage
+    values on TP/CP groups. Use tp_rank="0" when present, otherwise max across series.
+    """
+    matched = _filter_engine(samples, name, engine_type)
+    if not matched:
+        return None
+    if len(matched) > 1 and any("tp_rank" in s.labels for s in matched):
+        return max(s.value for s in matched)
+    return max(s.value for s in matched)
 
 
 @dataclass
@@ -135,16 +160,16 @@ class MetricsSnapshot:
         return cls(
             cached_tokens=sum_metric(s, CACHED_TOKENS_METRIC, engine_type),
             prompt_tokens=sum_metric(s, PROMPT_TOKENS_METRIC, engine_type),
-            running_reqs=sum_metric(s, RUNNING_REQS_METRIC, engine_type),
-            queue_reqs=sum_metric(s, QUEUE_REQS_METRIC, engine_type),
-            token_usage=sum_metric(s, TOKEN_USAGE_METRIC, engine_type),
-            used_tokens=sum_metric(s, USED_TOKENS_METRIC, engine_type),
+            running_reqs=gauge_metric(s, RUNNING_REQS_METRIC, engine_type),
+            queue_reqs=gauge_metric(s, QUEUE_REQS_METRIC, engine_type),
+            token_usage=gauge_metric(s, TOKEN_USAGE_METRIC, engine_type),
+            used_tokens=gauge_metric(s, USED_TOKENS_METRIC, engine_type),
             retracted_total=sum_metric(s, RETRACTED_TOTAL_METRIC, engine_type),
-            retracted_reqs=sum_metric(s, RETRACTED_REQS_METRIC, engine_type),
-            bootstrap_queue=sum_metric(s, BOOTSTRAP_QUEUE_METRIC, engine_type),
-            prefill_inflight=sum_metric(s, PREFILL_INFLIGHT_METRIC, engine_type),
-            decode_prealloc=sum_metric(s, DECODE_PREALLOC_METRIC, engine_type),
-            decode_transfer=sum_metric(s, DECODE_TRANSFER_METRIC, engine_type),
+            retracted_reqs=gauge_metric(s, RETRACTED_REQS_METRIC, engine_type),
+            bootstrap_queue=gauge_metric(s, BOOTSTRAP_QUEUE_METRIC, engine_type),
+            prefill_inflight=gauge_metric(s, PREFILL_INFLIGHT_METRIC, engine_type),
+            decode_prealloc=gauge_metric(s, DECODE_PREALLOC_METRIC, engine_type),
+            decode_transfer=gauge_metric(s, DECODE_TRANSFER_METRIC, engine_type),
             bootstrap_failed_total=sum_metric(s, BOOTSTRAP_FAILED_METRIC, engine_type),
             transfer_failed_total=sum_metric(s, TRANSFER_FAILED_METRIC, engine_type),
             prefill_retries_total=sum_metric(s, PREFILL_RETRIES_METRIC, engine_type),
@@ -461,7 +486,7 @@ async def run_preflight(
         target_conc = p_max_conc
 
     check_p = True
-    check_d = test_role == "d" or (role is None and cfg.mode == "pd")
+    check_d = test_role == "d" or (cfg.mode == "pd" and test_role != "single")
 
     if check_p and cfg.endpoints.p_metrics:
         p_info = await fetch_server_info(session, cfg.endpoints.p_metrics)
@@ -481,7 +506,7 @@ async def run_preflight(
         d_info = await fetch_server_info(session, cfg.endpoints.d_metrics)
         res.d_info = d_info
         if d_info is None:
-            res.warnings.append(f"[D] cannot read /server_info from {cfg.endpoints.d_metrics}")
+            res.errors.append(f"[D] unreachable or cannot read /server_info from {cfg.endpoints.d_metrics}")
         else:
             errs, warns = inspect_server_info(d_info, "d", cfg, d_max_conc, test_role="d")
             res.errors.extend(errs)
