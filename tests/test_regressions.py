@@ -246,19 +246,25 @@ def test_offline_csv_missing_required_sla_column_never_passes():
 
 
 def test_preflight_d_kv_estimate_accounts_for_dp_size():
-    """Regression: D max_total_num_tokens is per DP rank; dp_size=8 must not false-warn at conc=64."""
+    """Regression: D max_total_num_tokens is per DP rank; dp_size=8 / attn_dp_size=8 must not false-warn at conc=64."""
     from pd_bench.metrics import inspect_server_info
 
     cfg = BenchConfig(
         endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
         workload=WorkloadConfig(input_len=102400, output_len=1024, p_cache_hit=0.90, d_feed_cache_hit=0.99, allow_fake_prompt=True),
     )
-    # 64 / 8 = 8 reqs/rank -> 827K << 5.8M -> no KV warning
+    # 64 / 8 = 8 reqs/rank -> 827K << 5.8M -> no KV warning (both dp_size=8 and attn_dp_size=8 with dp_size=1)
     _, warns_dp8 = inspect_server_info(
         {"max_running_requests": 256, "disable_radix_cache": True, "max_total_num_tokens": 5800704, "dp_size": 8},
         "d", cfg, 64, test_role="d",
     )
     assert not any("max_total_num_tokens" in w for w in warns_dp8)
+
+    _, warns_attn_dp8 = inspect_server_info(
+        {"max_running_requests": 256, "disable_radix_cache": True, "max_total_num_tokens": 5800704, "dp_size": 1, "attn_dp_size": 8},
+        "d", cfg, 128, test_role="d",
+    )
+    assert not any("max_total_num_tokens" in w for w in warns_attn_dp8)
 
     # dp_size=1 -> 64 * 103424 = 6.6M > 95% of 5.8M -> warns
     _, warns_dp1 = inspect_server_info(
