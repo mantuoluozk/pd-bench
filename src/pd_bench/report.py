@@ -239,7 +239,7 @@ def write_sizing_report(
     lines.extend([
         f"- **Ideal D/P ratio**: `{sizing.ideal_d_per_p:.2f}`",
         "",
-        "## 3. Recommended Ratios & Throughput Estimates",
+        "## 3. Recommended Validation Ratios & Throughput Estimates (Single-Node)",
         "",
         "| Ratio | Total GPUs | Bottleneck (Headroom) | Cluster QPS (Cons. / Ceil.) | Output tok/s (Cons. / Ceil.) | Output tok/s/GPU (Cons. / Ceil.) | Total tok/s/GPU (Cons.) |",
         "| :--- | ---: | :--- | ---: | ---: | ---: | ---: |",

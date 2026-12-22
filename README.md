@@ -22,13 +22,13 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 - **Standard `/v1/chat/completions` traffic**: Builds coherent natural-text prompts calibrated locally via `tokenizer_path` so chat templates and token lengths match real serving traffic.
 - **Two-stage P sizing and steady-state D sweeps**:
   1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%` and stops early on `>= 2×` TTFT SLA queueing or `max_running_requests`).
-  2. **P Stage 2 (RPS baseline)**: Evaluates open-loop RPS across `0.60×–1.15× Q_max` (`uniform` by default; `poisson` optional), auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
-  3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(4 × conc, 36)` requests), auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
+  2. **P Stage 2 (RPS baseline)**: Measures Prefill with `output_len: 1` (eliminating Decode interference), running open-loop RPS across `0.60×–1.15× Q_max` (`uniform` by default; `poisson` optional), auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
+  3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(4 × conc, 36)` requests) with P feeding at `99%` prefix cache hit (`d_feed_cache_hit: 0.99`) so P never bottlenecks D, auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
 - **Flexible SLA, Goodput & offline re-scoring**: Define only the metrics required by each scenario (e.g. `ttft_p90`, `ttft_mean`, `tpot_mean`), with per-request **Goodput (`goodput_pct` / `goodput_qps`)** reported automatically. Raw per-request records (`raw/*.jsonl`) and Prometheus deltas (`*.meta.json`) are saved for offline re-evaluation.
 - **SGLang & vLLM compatible**: Standard `/v1/chat/completions` traffic with automatic Prometheus detection for both `sglang:*` and `vllm:*` metrics.
-- **Zero-dependency charts**: Generates self-contained `.svg` curves automatically (plus `.png` when `matplotlib` is installed).
+- **Zero-dependency charts & CSV export**: Generates self-contained `.svg` curves automatically (plus `.png` when `matplotlib` is installed), along with per-stage `p.csv`/`d.csv` and a combined `summary.csv` ready for spreadsheets.
 
 ```text
   config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► xPyD Ratio + Report + SVG
@@ -88,9 +88,9 @@ Outputs are saved under `results/<scenario>/`:
 
 ```text
 results/long_100k_1k_cache90/
-├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_qps.svg }
+├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_rps.svg }
 ├── d-<ts>/      { d.csv, raw/*.jsonl, raw/*.meta.json, charts/d_tpot_vs_conc.svg }
-└── report-<ts>/ { report.md, charts/*.svg }
+└── report-<ts>/ { report.md, summary.csv, charts/*.svg }
 ```
 
 ---
