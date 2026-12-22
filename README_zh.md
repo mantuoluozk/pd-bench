@@ -20,13 +20,13 @@
 ## 核心特性
 
 - **标准 `/v1/chat/completions` 请求链路**：基于本地 `tokenizer_path` 生成连贯英文文本，完整覆盖 chat template 与精确长度校准，贴近真实在线流量。
-- **P 两阶段自动定基线 + D 稳态并发压测**：
+- **P 两阶段自动定基线 + D 稳态并发压测**：P 单测（阶段 1 和阶段 2）统一将输出设为 `1` token（`output_len: 1`），排除 Decode 干扰。
   1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）；若吞吐仍在增长（`> 5%`）且未严重排队（`< 2×` TTFT SLA），自动倍增直到饱和或触及 `max_running_requests`。
-  2. **P 阶段 2（RPS 精测）**：自动将输出设为 `1` token（`output_len: 1`）排除 Decode 干扰，围绕 `0.60× ~ 1.15× Q_max` 发起开环 RPS 压测（默认匀速 `uniform`，可选泊松 `poisson`）；自动扩点直到出现连续 `2` 个有效 `FAIL` 确认上界，PASS/FAIL 间隔过大时自动二分补测。
+  2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环 RPS 压测（默认匀速 `uniform`，可选泊松 `poisson`）；自动扩点直到出现连续 `2` 个有效 `FAIL` 确认上界，PASS/FAIL 间隔过大时自动二分补测。
   3. **D（稳态并发）**：闭环多波次压测（默认 `max(4 × conc, 36)` 条请求），默认由 P 端以 `99%` 前缀缓存命中率喂料（`d_feed_cache_hit: 0.99`）避免 P 成为瓶颈，全部 PASS 时自动向高并发扩点至 `max_running_requests`，剔除前 20% 预热请求并对齐 Prometheus 窗口。
 - **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
-- **灵活 SLA、Goodput 与离线重算**：按场景配置所需指标（如 `ttft_p90`、`ttft_mean`、`tpot_mean`），自动统计逐请求达标率 **Goodput（`goodput_pct` / `goodput_qps`）**。保存 `raw/*.jsonl` 与 `*.meta.json`，调整 SLA 时可直接离线重算。
+- **灵活 SLA、Goodput 与离线重算**：在 `sla` 中直接按 `ttft_<指标>` / `tpot_<指标>` 填写所需阈值（单位 `ms`，支持 `mean` / `p50` / `p90` / `p95` / `p99`），例如 `sla: { ttft_p90: 4000, tpot_p90: 20 }`，也支持嵌套写法 `ttft_ms: { p90: 4000 }`。自动统计逐请求达标率 **Goodput（`goodput_pct` / `goodput_qps`）**，保存 `raw/*.jsonl` 与 `*.meta.json`，调整 SLA 时可直接离线重算。
 - **兼容 SGLang 与 vLLM**：基于标准 `/v1/chat/completions` 接口，自动识别 `sglang:*` 与 `vllm:*` Prometheus 指标（含 vLLM 队列、KV 使用率、抢占重算与前缀缓存命中率）。
 - **零依赖可视化与 CSV 导出**：默认输出 `.svg` 曲线图（安装 `matplotlib` 后同步输出 `.png`），同时导出分阶段 `p.csv`/`d.csv` 以及合并后的 `summary.csv`，方便直接用 Excel 查看和汇总。
 
