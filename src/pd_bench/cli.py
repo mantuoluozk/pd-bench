@@ -326,7 +326,7 @@ async def _run_p_stage(
         s = await _exec_rps(rps)
         if s.valid and not s.sla_pass:
             fail_streak += 1
-            if fail_streak >= 2 and any(x.valid and x.sla_pass for x in summaries):
+            if fail_streak >= 2:
                 print(f"[STOP] Early stop P sweep after {fail_streak} consecutive valid FAILs (avoiding overload).")
                 break
         elif s.valid and s.sla_pass:
@@ -412,7 +412,7 @@ async def _run_conc_stage(
         s = await _exec_conc(conc)
         if s.valid and not s.sla_pass:
             fail_streak += 1
-            if fail_streak >= 2 and any(x.valid and x.sla_pass for x in summaries):
+            if fail_streak >= 2:
                 print(f"[STOP] Early stop {role.upper()} sweep after {fail_streak} consecutive valid FAILs (avoiding overload).")
                 break
         elif s.valid and s.sla_pass:
@@ -695,8 +695,8 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
         lines = [
             "# PD Suite Summary",
             "",
-            "| Scenario | 1P QPS | 1D QPS | Recommended | Out tok/s/GPU (Cons. / Ceil.) |",
-            "| :--- | ---: | ---: | :--- | ---: |",
+            "| Scenario | 1P QPS (Goodput / Hit) | 1D QPS (Goodput) | Recommended | Out tok/s/GPU (Cons. / Ceil.) | Total tok/s/GPU (Cons.) |",
+            "| :--- | ---: | ---: | :--- | ---: | ---: |",
         ]
         for sc, p_csv, d_csv in summary_rows:
             if not (p_csv and d_csv and p_csv.exists() and d_csv.exists()):
@@ -706,9 +706,15 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
                 rec = sz.recommended
                 rec_s = f"{rec.p_nodes}P{rec.d_nodes}D ({rec.total_gpus} GPUs)" if rec else "-"
                 out_s = f"{rec.output_tps_per_gpu_conservative:.1f} / {rec.output_tps_per_gpu_ceiling:.1f}" if rec else "-"
-                lines.append(f"| {sc.scenario_name} | {sz.p_qps:.2f} | {sz.d_qps:.2f} | {rec_s} | {out_s} |")
+                tot_s = f"{rec.total_tps_per_gpu_conservative:,.0f}" if rec else "-"
+                p_gp = f"{sz.p_goodput_pct:.0f}%" if sz.p_goodput_pct is not None else "n/a"
+                p_hit = f"{sz.p_cache_hit:.1%}" if sz.p_cache_hit is not None else "n/a"
+                d_gp = f"{sz.d_goodput_pct:.0f}%" if sz.d_goodput_pct is not None else "n/a"
+                lines.append(
+                    f"| {sc.scenario_name} | {sz.p_qps:.2f} ({p_gp} / {p_hit}) | {sz.d_qps:.2f} ({d_gp}) | {rec_s} | {out_s} | {tot_s} |"
+                )
             except Exception as exc:
-                lines.append(f"| {sc.scenario_name} | - | - | error: {exc} | - |")
+                lines.append(f"| {sc.scenario_name} | - | - | error: {exc} | - | - |")
         out_md.parent.mkdir(parents=True, exist_ok=True)
         out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"\nSaved suite summary: {out_md}")

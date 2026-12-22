@@ -218,6 +218,21 @@ def write_sizing_report(
     chart_paths: Optional[List[Path]] = None,
 ) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    p_extras: List[str] = []
+    if sizing.p_goodput_pct is not None:
+        p_extras.append(f"goodput={sizing.p_goodput_pct:.1f}%")
+    if sizing.p_cache_hit is not None:
+        p_extras.append(f"hit={sizing.p_cache_hit:.1%}")
+    d_extras: List[str] = []
+    if sizing.d_goodput_pct is not None:
+        d_extras.append(f"goodput={sizing.d_goodput_pct:.1f}%")
+    if sizing.d_cache_hit is not None:
+        d_extras.append(f"hit={sizing.d_cache_hit:.1%}")
+    if sizing.d_transfer_peak is not None:
+        d_extras.append(f"xfer_q_peak={sizing.d_transfer_peak}")
+    p_ext_str = f" ({', '.join(p_extras)})" if p_extras else ""
+    d_ext_str = f" ({', '.join(d_extras)})" if d_extras else ""
+
     lines: List[str] = [
         f"# PD Disaggregation Sizing Report — {cfg.scenario_name}",
         "",
@@ -231,8 +246,8 @@ def write_sizing_report(
         f"- **Source CSV**: P=`{p_csv}`, D=`{d_csv}`",
         "",
         "## 2. Single-Node Limits (Best Valid PASS)",
-        f"- **1P**: **{sizing.p_qps:.3f} QPS** ({sizing.p_input_tps:,.0f} input tok/s) — TTFT: {sizing.p_ttft_summary}",
-        f"- **1D**: **{sizing.d_qps:.3f} QPS** ({sizing.d_output_tps:,.0f} output tok/s) — TPOT: {sizing.d_tpot_summary}",
+        f"- **1P**: **{sizing.p_qps:.3f} QPS** ({sizing.p_input_tps:,.0f} input tok/s) — TTFT: {sizing.p_ttft_summary}{p_ext_str}",
+        f"- **1D**: **{sizing.d_qps:.3f} QPS** ({sizing.d_output_tps:,.0f} output tok/s) — TPOT: {sizing.d_tpot_summary}{d_ext_str}",
     ]
     if sizing.d_qps_interpolated is not None:
         lines.append(f"- **1D Interpolated SLA Ceiling**: ~{sizing.d_qps_interpolated:.3f} QPS")
@@ -265,9 +280,19 @@ def write_sizing_report(
 
 def print_sizing_console(sizing: SizingResult, scenario_name: str = "") -> None:
     title = f" ({scenario_name})" if scenario_name else ""
+    p_ext = []
+    if sizing.p_goodput_pct is not None:
+        p_ext.append(f"goodput={sizing.p_goodput_pct:.1f}%")
+    if sizing.p_cache_hit is not None:
+        p_ext.append(f"hit={sizing.p_cache_hit:.1%}")
+    d_ext = []
+    if sizing.d_goodput_pct is not None:
+        d_ext.append(f"goodput={sizing.d_goodput_pct:.1f}%")
+    if sizing.d_cache_hit is not None:
+        d_ext.append(f"hit={sizing.d_cache_hit:.1%}")
     print(f"\n=== PD Ratio & Throughput Estimate{title} ===")
-    print(f"1P best valid PASS: {sizing.p_qps:.3f} QPS ({sizing.p_input_tps:,.0f} tok/s) | {sizing.p_ttft_summary}")
-    print(f"1D best valid PASS: {sizing.d_qps:.3f} QPS ({sizing.d_output_tps:,.0f} tok/s) | {sizing.d_tpot_summary}")
+    print(f"1P best valid PASS: {sizing.p_qps:.3f} QPS ({sizing.p_input_tps:,.0f} tok/s) | {sizing.p_ttft_summary}" + (f" | {', '.join(p_ext)}" if p_ext else ""))
+    print(f"1D best valid PASS: {sizing.d_qps:.3f} QPS ({sizing.d_output_tps:,.0f} tok/s) | {sizing.d_tpot_summary}" + (f" | {', '.join(d_ext)}" if d_ext else ""))
     if sizing.d_qps_interpolated is not None:
         print(f"1D interpolated ceiling: ~{sizing.d_qps_interpolated:.3f} QPS")
     print(f"Ideal D:P = {sizing.ideal_d_per_p:.2f} | conservative discount = {sizing.discount:.2f}")

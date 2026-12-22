@@ -455,11 +455,15 @@ def inspect_server_info(
 
     max_tokens = info.get("max_total_num_tokens")
     if node_role == "d" and isinstance(max_tokens, int) and max_tokens > 0 and not cfg.workload.dataset_path:
-        est_kv = target_max_conc * (cfg.workload.input_len + cfg.workload.output_len)
+        dp_size = info.get("dp_size")
+        dp = dp_size if isinstance(dp_size, int) and dp_size > 1 else 1
+        per_dp_conc = math.ceil(target_max_conc / dp)
+        est_kv = per_dp_conc * (cfg.workload.input_len + cfg.workload.output_len)
         if est_kv > max_tokens * 0.95:
+            dp_note = f", dp_size={dp}" if dp > 1 else ""
             warnings.append(
-                f"[D] estimated peak KV tokens ({target_max_conc} * {cfg.workload.input_len + cfg.workload.output_len} "
-                f"= {est_kv:,}) exceeds 95% of max_total_num_tokens ({max_tokens:,}). "
+                f"[D] estimated peak KV tokens ({per_dp_conc} * {cfg.workload.input_len + cfg.workload.output_len} "
+                f"= {est_kv:,}{dp_note}) exceeds 95% of max_total_num_tokens ({max_tokens:,}). "
                 "Expect KV preemption/retraction at high concurrency."
             )
 

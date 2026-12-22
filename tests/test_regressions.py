@@ -243,3 +243,57 @@ def test_offline_csv_missing_required_sla_column_never_passes():
     ]
     best, _ = pick_best_row(rows, "d", {"p99": 30.0})
     assert best is not None and best["qps"] == "1.5"
+
+
+def test_preflight_d_kv_estimate_accounts_for_dp_size():
+    """Regression: D max_total_num_tokens is per DP rank; dp_size=8 must not false-warn at conc=64."""
+    from pd_bench.metrics import inspect_server_info
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        workload=WorkloadConfig(input_len=102400, output_len=1024, p_cache_hit=0.90, d_feed_cache_hit=0.99, allow_fake_prompt=True),
+    )
+    # 64 / 8 = 8 reqs/rank -> 827K << 5.8M -> no KV warning
+    _, warns_dp8 = inspect_server_info(
+        {"max_running_requests": 256, "disable_radix_cache": True, "max_total_num_tokens": 5800704, "dp_size": 8},
+        "d", cfg, 64, test_role="d",
+    )
+    assert not any("max_total_num_tokens" in w for w in warns_dp8)
+
+    # dp_size=1 -> 64 * 103424 = 6.6M > 95% of 5.8M -> warns
+    _, warns_dp1 = inspect_server_info(
+        {"max_running_requests": 256, "disable_radix_cache": True, "max_total_num_tokens": 5800704, "dp_size": 1},
+        "d", cfg, 64, test_role="d",
+    )
+    assert any("max_total_num_tokens" in w for w in warns_dp1)
+
+
+def test_report_surfaces_goodput_cache_hit_and_mean_sla_note(tmp_path):
+    from pd_bench.report import write_sizing_report
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        gpus_per_node=GpusConfig(p=8, d=8),
+        workload=WorkloadConfig(input_len=102400, output_len=1024, p_cache_hit=0.90, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"mean": 4000.0}, tpot_ms={"mean": 20.0}),
+    )
+    p_rows = [{
+        "qps": "3.63", "input_throughput": "371974", "ttft_mean": "2581",
+        "goodput_pct": "100.0", "actual_cache_hit": "0.900", "valid": "True",
+    }]
+    d_rows = [{
+        "concurrency": "48", "qps": "1.78", "output_throughput": "1821", "tpot_mean": "17.64",
+        "goodput_pct": "77.9", "actual_cache_hit": "0.999", "decode_transfer_peak": "14", "valid": "True",
+    }]
+    res = compute_sizing(p_rows, d_rows, cfg)
+    assert res.p_goodput_pct == 100.0
+    assert res.d_goodput_pct == 77.9
+    assert any("Goodput%" in n for n in res.notes)
+
+    md = tmp_path / "report.md"
+    write_sizing_report(md, res, cfg, "p.csv", "d.csv")
+    text = md.read_text(encoding="utf-8")
+    assert "goodput=100.0%" in text
+    assert "hit=90.0%" in text
+    assert "goodput=77.9%" in text
+    assert "xfer_q_peak=14" in text

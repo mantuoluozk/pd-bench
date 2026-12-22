@@ -21,6 +21,15 @@ def _to_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _to_opt_float(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
 def _to_bool(val: Any, default: bool = True) -> bool:
     if isinstance(val, bool):
         return val
@@ -142,6 +151,11 @@ class SizingResult:
     output_len: int
     p_gpus_per_node: int
     d_gpus_per_node: int
+    p_goodput_pct: Optional[float] = None
+    p_cache_hit: Optional[float] = None
+    d_goodput_pct: Optional[float] = None
+    d_cache_hit: Optional[float] = None
+    d_transfer_peak: Optional[int] = None
     recommended: Optional[RatioCandidate] = None
     candidates: List[RatioCandidate] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -255,12 +269,26 @@ def compute_sizing(
         f"p99={_to_float(d_best.get('tpot_p99')):.2f}ms"
     )
 
+    p_goodput = _to_opt_float(p_best.get("goodput_pct"))
+    p_hit = _to_opt_float(p_best.get("actual_cache_hit"))
+    d_goodput = _to_opt_float(d_best.get("goodput_pct"))
+    d_hit = _to_opt_float(d_best.get("actual_cache_hit"))
+    d_xfer_best = _to_opt_float(d_best.get("decode_transfer_peak"))
+
     notes: List[str] = []
     if d_interp and d_interp > d_qps * 1.05:
         notes.append(
             f"Interpolated D SLA limit is ~{d_interp:.2f} QPS ({d_interp * tok_per_req_out:.0f} tok/s), "
             f"which is {((d_interp / d_qps) - 1) * 100:.0f}% above the best measured PASS point ({d_qps:.2f} QPS). "
             "Consider testing finer D concurrencies around that point."
+        )
+    if (
+        (p_goodput is not None and p_goodput < 99.5 and "mean" in cfg.sla.ttft_ms)
+        or (d_goodput is not None and d_goodput < 99.5 and "mean" in cfg.sla.tpot_ms)
+    ):
+        notes.append(
+            "Goodput% measures per-request compliance against the configured SLA threshold, "
+            "which is stricter than aggregate mean SLA (a step can pass mean SLA with <100% goodput)."
         )
     max_xfer_q = max((_to_float(r.get("decode_transfer_peak"), 0.0) for r in d_rows), default=0.0)
     if max_xfer_q >= 4:
@@ -302,6 +330,11 @@ def compute_sizing(
         output_len=out_len,
         p_gpus_per_node=cfg.gpus_per_node.p,
         d_gpus_per_node=cfg.gpus_per_node.d,
+        p_goodput_pct=round(p_goodput, 1) if p_goodput is not None else None,
+        p_cache_hit=round(p_hit, 4) if p_hit is not None else None,
+        d_goodput_pct=round(d_goodput, 1) if d_goodput is not None else None,
+        d_cache_hit=round(d_hit, 4) if d_hit is not None else None,
+        d_transfer_peak=int(d_xfer_best) if d_xfer_best is not None else None,
         recommended=recommended,
         candidates=candidates[:6],
         notes=notes,
