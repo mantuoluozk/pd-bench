@@ -147,34 +147,11 @@ Single-node estimates on an 8×GPU-per-node disaggregated SGLang `0.5.18` setup 
 
 ---
 
-## Server-Side Checklist
+## Preflight & Diagnostics
 
-Key SGLang PD settings and pitfalls to verify on P, D, and Router nodes before benchmarking:
+Before each run, `pd-bench` runs **Preflight checks** (connectivity, P/D RadixCache flags, `max_running_requests`, KV memory headroom, `page_size` alignment, and `tokenizer_worker_num`). After every step, it automatically flags KV transfer errors (`TRANSFER_FAILED`), transfer queue buildup (`DECODE_TRANSFER_QUEUE`), KV retractions (`KV_RETRACTION`), cache-hit drift (`CACHE_HIT_MISMATCH`), and client send bottlenecks (`CLIENT_BOTTLENECK`). Steps failing hard checks are marked `INVALID`, excluded from ratio sizing, and plotted as `x`.
 
-1. **Keep `--disable-radix-cache` on D nodes**: In standard PD disaggregation, prefix matching and KV reuse happen on P. D receives ready KV blocks and normally runs with `--disable-radix-cache` in both cached and uncached business scenarios.
-2. **Match P-side cache flag to the test stage**: For cached P tests, leave radix cache enabled on P. For uncached P tests (`cache_hit: 0.0`), start P with `--disable-radix-cache`. When running the single-node D test for an uncached scenario, re-enable radix cache on P so the `99%` cache-hit feed can saturate D.
-3. **Size `--max-running-requests` above target concurrency**: Set `--max-running-requests` at least equal to your maximum sweep concurrency (ideally `1.5×–2×` headroom). If it is too low, requests queue outside the active batch, depressing actual concurrency and skewing TPOT and throughput.
-4. **Enable `--enable-metrics` and `--enable-cache-report`**: Required for queue/KV/retraction sampling and exact Prometheus cache-hit verification. Note that `sglang:cached_tokens_total` is only exported after at least one full KV page hit (handled automatically by the 2× warmup).
-5. **Watch `--tokenizer-worker-num` on accelerators with process limits**: On devices with `max_proc_per_quantum=8`, tokenizer workers that inherit GPU visibility can open runtime contexts on device 0, causing runlist oversubscription and severe slowdown. Keep `--tokenizer-worker-num <= 7` unless device visibility is explicitly isolated.
-6. **Verify lossless RDMA / RoCE QoS across P and D**: Ensure matching `MTU`, DSCP/TC, and PFC configuration on both nodes, and verify `--disaggregation-ib-device` only lists healthy links. Misconfigured QoS shows up as `transfer` queue buildup or slow TTFT.
-7. **Check Router, bootstrap, and Prometheus ports**: Before restarting `sglang_router`, ensure no stale router process holds its metrics port (e.g. `29000`, which causes `Address already in use`), and confirm P/D bootstrap ports are reachable across nodes.
-8. **Monitor KV memory headroom and retractions**: At long context lengths (e.g. `100K`), watch `sglang:token_usage` and `sglang:num_retracted_requests_total`. Once KV retraction begins, TPOT and throughput degrade sharply.
-
-## Validity Checks
-
-Rows that fail hard checks are marked `INVALID`, excluded from ratio sizing, and plotted as `x`:
-
-| Flag | Meaning |
-| :--- | :--- |
-| `CACHE_HIT_MISMATCH` / `CACHE_COUNTER_MISSING` / `UNEXPECTED_CACHE_HIT` | Prometheus cache hit rate deviated or counter missing |
-| `MISSING_TTFT_SAMPLES` / `MISSING_TPOT_SAMPLES` | Required SLA metric had zero valid samples |
-| `CLIENT_BOTTLENECK` | Actual HTTP send rate (post-semaphore) fell below 95% of target RPS |
-| `MAX_RUNNING_CAPPED` | Server `max_running_requests < target_concurrency` |
-| `CONC_NOT_SATURATED` | Mean in-flight concurrency stayed below target threshold |
-| `KV_RETRACTION` | `sglang:num_retracted_requests_total` increased |
-| `TRANSFER_FAILED` | Bootstrap or KV transfer error counter increased |
-| `ERROR_RATE_HIGH` | Request error rate exceeded 2% |
-| `TOKEN_USAGE_CRITICAL` / `DECODE_TRANSFER_QUEUE` | Warnings surfaced in step summaries |
+> See **[docs/diagnostics.md](docs/diagnostics.md)** for the full server-side checklist, diagnostic flag reference, and troubleshooting guide.
 
 <details>
 <summary><b>Advanced YAML options</b> (optional)</summary>
