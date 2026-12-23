@@ -342,6 +342,8 @@ async def run_p_step(
 
     tasks: List[asyncio.Task[None]] = []
     try:
+        send_t0 = time.perf_counter()
+        next_send_t = send_t0
         for idx in range(total_reqs):
             ri = req_offset + idx
             payload = builder.build(ri, model_id=model_id)
@@ -363,9 +365,14 @@ async def run_p_step(
             tasks.append(asyncio.create_task(_launch(payload, ri, exp_in, exp_out)))
             delay = _next_interval(rng, target_rps, cfg.sweep.p.burstiness)
             if delay > 0 and idx < total_reqs - 1:
-                await asyncio.sleep(delay)
+                next_send_t += delay
+                wait = next_send_t - time.perf_counter()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                else:
+                    await asyncio.sleep(0)
 
-        send_duration_s = time.perf_counter() - t0
+        send_duration_s = time.perf_counter() - send_t0
         await asyncio.gather(*tasks)
     finally:
         done_ev.set()
