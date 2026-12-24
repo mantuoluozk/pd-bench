@@ -52,15 +52,35 @@ Printed at the end of each step log and recorded in the `flags` column of `summa
 
 ---
 
-## 3. Server-Side Quick Checklist
+## 3. Server-Side Parameter Checklist (by Node Role)
 
-1. **Cache flags**: Match P's `--disable-radix-cache` to the test stage (enabled for cached P & all D-stage feeds; disabled for uncached P). On D, keep `--disable-radix-cache` for uncached or short-context workloads, and consider enabling `--disaggregation-decode-enable-radix-cache` (with `SGLANG_EXPERIMENTAL_DSV4_DECODE_RADIX_CACHE=1`, without D-side HiCache, and with sufficient warmup across DP ranks) for long-context cached workloads (e.g. 40K/100K/128K @ 90%) to share prefix KV memory and cut P->D transfer.
-2. **Concurrency & KV headroom**: Set `--max-running-requests` to `1.5×–2×` of max sweep concurrency and watch `sglang:token_usage` / retractions on long contexts.
-3. **Metrics**: Enable `--enable-metrics` on P/D and `--enable-cache-report` on P. This automatically exposes prefix cache hit rate, queue/KV metrics, and speculative decoding `spec_accept_length` (derived from `Δsglang:generation_tokens_total / Δsglang:spec_verify_calls_total` or `sglang:spec_accept_length`, with no extra server flags needed).
-4. **Speculative decoding with synthetic prompts**: When speculative decoding (MTP/EAGLE/DSPARK) is enabled on D, synthetic prompts yield lower acceptance length than real text, giving a conservative throughput lower bound; throughput will be higher on real-world datasets (`dataset_path`), or you can set a fixed `SGLANG_SIMULATE_ACC_LEN` during pure performance benchmarking to simulate real-world acceptance rates.
-5. **Tokenizer workers**: On devices with `max_proc_per_quantum=8`, keep `--tokenizer-worker-num <= 7` unless device visibility is isolated.
-6. **RDMA / RoCE QoS**: Verify matching `MTU`, DSCP/TC, and PFC across P and D, and only list healthy links in `--disaggregation-ib-device`.
-7. **Port hygiene**: Clean up stale `sglang_router` processes before restart (avoiding metrics port `Address already in use`) and verify cross-node bootstrap port connectivity.
+### 3.1 Prefill (P) Node
+
+| Parameter / Flag | Recommended Setting | Notes |
+| :--- | :--- | :--- |
+| Prefix cache flag | Uncached P stage: `--disable-radix-cache`<br/>Cached P stage & **all D stages**: enabled (omit flag) | D-stage testing feeds through P at 99% cache hit so P never bottlenecks D |
+| `--enable-metrics --enable-cache-report` | **Required** | Exposes actual cache hit rate, queue depth, and KV usage for `pd-bench` |
+| `--page-size` | Match `page_size` in YAML (e.g. `64` / `256`) | Mismatch breaks prefix page alignment and lowers actual hit rate |
+| `--max-running-requests` / `--max-prefill-tokens` | `>= 128` for high-RPS workloads; chunk `16384~32768` | Prevents premature queuing on P during short-input high-RPS sweeps |
+| `--tokenizer-worker-num` | `4~8` for long contexts (`<= 7` on devices with `max_proc_per_quantum=8` unless isolated) | Parallelizes CPU tokenization to avoid single-process ingress bottlenecks |
+
+### 3.2 Decode (D) Node
+
+| Parameter / Flag | Recommended Setting | Notes |
+| :--- | :--- | :--- |
+| Prefix cache flag | **Uncached / short contexts**: `--disable-radix-cache`<br/>**Long-context cached (`>= 32K`, `hit >= 50%`)**: `export SGLANG_EXPERIMENTAL_DSV4_DECODE_RADIX_CACHE=1` + `--disaggregation-decode-enable-radix-cache` | Shares prefix KV pages on D (unlocking higher concurrency on tight-VRAM GPUs) and cuts P→D KV transfer; **never combine with D-side HiCache**, and warm up `>= dp_size` requests across DP ranks |
+| `--max-running-requests` & `--cuda-graph-max-bs` | Total `>= 1.5×–2×` max sweep concurrency; `cuda-graph-max-bs >= ceil(max_conc / dp_size)` | Avoids batch capping or falling back to eager mode at high concurrency |
+| `--mem-fraction-static` / KV capacity | Keep `ceil(conc / dp_size) × (in + out) <= max_total_num_tokens` | Insufficient KV causes `DECODE_PREALLOC_QUEUE` buildup or `KV_RETRACTION` |
+| `--enable-metrics` | **Required** | Exposes running concurrency, queues, KV usage, and speculative decoding `spec_accept_length` (auto-derived from `Δgeneration_tokens_total / Δspec_verify_calls_total`, no extra server flag needed) |
+| `--tokenizer-worker-num` / `--detokenizer-worker-num` | `4~8` / `4` for long contexts (`<= 7` if HCU unisolated); **never** set `--enable-tokenizer-batch-encode` with DP Attention | Prevents CPU tokenization/detokenization stalls under high concurrency |
+| Speculative decoding (MTP / EAGLE / DSPARK) | Keep default for production/eval; optionally use `dataset_path` or `SGLANG_SIMULATE_ACC_LEN` for pure perf sizing | Synthetic prompts yield lower `spec_accept_length` (conservative lower bound); real-world workloads with higher acceptance rates achieve higher throughput, or set `SGLANG_SIMULATE_ACC_LEN` to simulate target acceptance rates |
+
+### 3.3 Router & Cluster Networking
+
+| Item | What to Verify |
+| :--- | :--- |
+| **RDMA / RoCE QoS** | Verify matching `MTU`, DSCP/TC, and PFC across P and D; list only healthy NICs in `--disaggregation-ib-device` |
+| **Port & process hygiene** | Clean up stale P / D / `sglang_router` processes before restart to avoid `Address already in use` on serving/metrics/bootstrap ports, and confirm cross-node bootstrap reachability |
 
 ---
 

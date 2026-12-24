@@ -52,17 +52,35 @@
 
 ---
 
-## 3. 服务端部署高频核对清单
+## 3. 服务端部署参数速查（按节点角色分组）
 
-压测前建议快速确认以下 6 项：
+### 3.1 P 端（Prefill 节点）
 
-1. **缓存开关**：P 端按场景切换（有缓存开启、无缓存 P 阶段加 `--disable-radix-cache`、D 阶段始终开启以 99% 喂料）；D 端在**无缓存或短上下文场景**保持 `--disable-radix-cache`，在**长上下文高缓存场景（如 40K/100K/128K @ 90%）**建议开启 `--disaggregation-decode-enable-radix-cache`（配套 `SGLANG_EXPERIMENTAL_DSV4_DECODE_RADIX_CACHE=1`，严禁与 D 端 HiCache 同开，且多 DP Rank 需充分预热），可大幅节省 D 端前缀显存并减少 P→D 跨机 KV 传输。
-2. **并发与显存**：`--max-running-requests` 至少设为目标最大并发的 `1.5×–2×`；长上下文关注 `sglang:token_usage` 与 `retraction`。
-3. **指标开关**：P/D 均开启 `--enable-metrics`，P 端开启 `--enable-cache-report`。开启后工具会自动采集前缀缓存命中率、队列/KV 指标，以及投机解码（MTP/EAGLE/DSPARK）的平均接受长度 `spec_accept_length`（通过 `Δsglang:generation_tokens_total / Δsglang:spec_verify_calls_total` 或 `sglang:spec_accept_length` 自动计算，无需额外服务端参数）。
-4. **投机解码压测口径**：当 D 端开启投机解码且使用随机合成 prompt 压测时，实际接受长度通常低于真实文本场景，测得吞吐偏保守；切换真实业务数据集（`dataset_path`）时接受率变高、吞吐会相应提升，也可在纯性能压测时通过设置固定模拟接受长度（`SGLANG_SIMULATE_ACC_LEN`）模拟真实场景接受率。
-5. **分词器进程数**：海光 HCU 等受 `max_proc_per_quantum=8` 限制的设备，未隔离卡可见性时建议 `--tokenizer-worker-num <= 7`。
-6. **RDMA / RoCE 网络**：核对 P/D 两端 `MTU`、DSCP/TC、PFC 一致性，`--disaggregation-ib-device` 仅列健康网卡。
-7. **端口清理**：重启 `sglang_router` 前清理残留进程，避免指标端口（如 `29000`）报 `Address already in use`，并确保 P/D `bootstrap` 端口跨机互通。
+| 参数 / 开关 | 推荐配置 | 说明与注意事项 |
+| :--- | :--- | :--- |
+| 前缀缓存开关 | 无缓存 P 单测：`--disable-radix-cache`<br/>有缓存 P 单测 & **所有 D 单测**：不加（开启） | D 单测默认由 P 端以 99% 缓存命中喂料，避免 P 成为瓶颈 |
+| `--enable-metrics --enable-cache-report` | **必开** | 供 `pd-bench` 校验真实前缀命中率、队列深度与 KV 使用率 |
+| `--page-size` | 与 YAML 中 `page_size` 一致（如 `64` / `256`） | 不一致会导致共享前缀页未对齐、实际命中率偏低 |
+| `--max-running-requests` / `--max-prefill-tokens` | 高 RPS 场景建议 `>= 128`；chunk 按显存设 `16384~32768` | 避免高 RPS 短文本压测在 P 端提前排队 |
+| `--tokenizer-worker-num` | 长文本建议 `4~8`（海光 HCU 等受 `max_proc_per_quantum=8` 限制设备建议 `<= 7`） | 释放多核 CPU 并行分词，避免单进程事件循环成为长上下文入口瓶颈 |
+
+### 3.2 D 端（Decode 节点）
+
+| 参数 / 开关 | 推荐配置 | 说明与注意事项 |
+| :--- | :--- | :--- |
+| 前缀缓存开关 | **无缓存 / 短文本**：`--disable-radix-cache`<br/>**长上下文高缓存（`>= 32K` 且 `hit >= 50%`）**：`export SGLANG_EXPERIMENTAL_DSV4_DECODE_RADIX_CACHE=1` + `--disaggregation-decode-enable-radix-cache` | 长上下文高缓存场景开启后可在 D 端共享前缀显存（如 96G 卡打破 16 槽硬顶）并减少 P→D 跨机 KV 传输；**严禁与 D 端 HiCache 同时开启**，多 DP Rank 需充分预热（`>= dp_size`） |
+| `--max-running-requests` & `--cuda-graph-max-bs` | 总并发 `>=` 目标扫描上限的 `1.5×–2×`；`cuda-graph-max-bs >= ceil(目标最大并发 / dp_size)` | 避免请求被截流在 batch 外或高并发退化为 eager 模式导致 TPOT 突增 |
+| `--mem-fraction-static` / KV 容量 | 确保 `ceil(conc / dp_size) × (in + out) <= max_total_num_tokens` | 显存不足会触发 `DECODE_PREALLOC_QUEUE` 排队或 `KV_RETRACTION` 抢占 |
+| `--enable-metrics` | **必开** | 自动暴露运行并发、队列/KV 指标，以及投机解码 `spec_accept_length`（通过 `Δgeneration_tokens_total / Δspec_verify_calls_total` 自动计算，无需额外服务端参数） |
+| `--tokenizer-worker-num` / `--detokenizer-worker-num` | 长文本高并发建议 `4~8` / `4`（HCU 未隔离设备时 `<= 7`）；DP Attention 下**严禁** `--enable-tokenizer-batch-encode` | 防止 CPU 分词/解词拖慢高并发流式回包 |
+| 投机解码压测口径（MTP / EAGLE / DSPARK） | 生产/精度测试保持默认；纯性能压测可按需使用 `dataset_path` 或 `SGLANG_SIMULATE_ACC_LEN` | 随机合成 prompt 下实测 `spec_accept_length` 偏低（吞吐偏保守）；切换真实场景接受率更高时吞吐会相应提升，也可设固定 `SGLANG_SIMULATE_ACC_LEN` 模拟真实场景接受率 |
+
+### 3.3 Router 与跨机网络通用核对
+
+| 检查项 | 核对要点 |
+| :--- | :--- |
+| **RDMA / RoCE 网络** | 核对 P/D 两端 `MTU`、DSCP/TC、PFC 一致性，`--disaggregation-ib-device` 仅列健康网卡 |
+| **端口与进程清理** | 重启 `sglang_router` 或 P/D 前清理残留进程，避免服务/指标/bootstrap 端口报 `Address already in use`，并确认跨机 `bootstrap` 端口互通 |
 
 ---
 
