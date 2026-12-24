@@ -246,7 +246,7 @@ async def _run_check(
         print(f"  [ERROR] {e}")
     info = pf.p_info if role in ("p", "single") else pf.d_info
     max_run = info.get("max_running_requests") if isinstance(info, dict) and isinstance(info.get("max_running_requests"), int) else None
-    return pf.ok, (cfg.workload.model or pf.model_id), max_run, pf.p_info
+    return pf.ok, (cfg.workload.model or pf.model_id), max_run, info
 
 
 async def _run_p_stage(
@@ -388,6 +388,7 @@ async def _run_conc_stage(
     role: str,
     model_id: Optional[str],
     server_max_running: Optional[int],
+    node_info: Optional[dict] = None,
 ) -> Optional[Path]:
     run_dir = _scenario_root(cfg) / f"{role}-{_timestamp()}"
     raw_dir = run_dir / "raw"
@@ -399,7 +400,13 @@ async def _run_conc_stage(
     if align_warn:
         print(f"[WARN] {align_warn}")
 
-    ok, msg = await warmup_prefix_cache(session, cfg, builder, model_id=model_id)
+    warmup_cnt = 2
+    if role == "d" and isinstance(node_info, dict) and node_info.get("disable_radix_cache") is False:
+        dp_sz = node_info.get("attn_dp_size") or node_info.get("dp_size") or 1
+        if isinstance(dp_sz, int) and dp_sz > 1:
+            warmup_cnt = max(2, dp_sz)
+
+    ok, msg = await warmup_prefix_cache(session, cfg, builder, model_id=model_id, warmup_count=warmup_cnt)
     print(f"[WARMUP] {msg}")
     if not ok:
         print(f"[ERROR] Warmup failed; aborting {role.upper()} benchmark.")
@@ -594,10 +601,10 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             return 0
 
         if only == "d":
-            ok, model_id, max_run, _ = await _run_check(session, cfg, role="d")
+            ok, model_id, max_run, d_info = await _run_check(session, cfg, role="d")
             if not ok and not args.skip_check:
                 return 2
-            res = await _run_conc_stage(session, cfg, "d", model_id, max_run)
+            res = await _run_conc_stage(session, cfg, "d", model_id, max_run, node_info=d_info)
             return 0 if res else 3
 
         ok_p, model_id, max_run_p, p_info = await _run_check(session, cfg, role="p")
@@ -617,10 +624,10 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             )
             return 0
 
-        ok_d, model_id_d, max_run_d, _ = await _run_check(session, cfg, role="d")
+        ok_d, model_id_d, max_run_d, d_info = await _run_check(session, cfg, role="d")
         if not ok_d and not args.skip_check:
             return 2
-        d_csv = await _run_conc_stage(session, cfg, "d", model_id_d or model_id, max_run_d)
+        d_csv = await _run_conc_stage(session, cfg, "d", model_id_d or model_id, max_run_d, node_info=d_info)
         if not d_csv:
             return 3
 
@@ -715,9 +722,9 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
                         if p_csv and sc.mode == "p_only":
                             _run_ponly_calc(sc, p_csv, use_raw=False, report_dir=None)
                 elif act == "d_calc":
-                    ok, mid, max_r, _ = await _run_check(session, sc, role="d")
+                    ok, mid, max_r, d_info = await _run_check(session, sc, role="d")
                     if ok or args.skip_check:
-                        d_csv = await _run_conc_stage(session, sc, "d", mid, max_r)
+                        d_csv = await _run_conc_stage(session, sc, "d", mid, max_r, node_info=d_info)
                         if d_csv:
                             p_csv = _find_latest_csv(sc, "p")
                             _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
@@ -727,9 +734,9 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
                     if ok_p or args.skip_check:
                         p_csv = await _run_p_stage(session, sc, mid, max_rp)
                         if p_csv:
-                            ok_d, mid_d, max_rd, _ = await _run_check(session, sc, role="d")
+                            ok_d, mid_d, max_rd, d_info = await _run_check(session, sc, role="d")
                             if ok_d or args.skip_check:
-                                d_csv = await _run_conc_stage(session, sc, "d", mid_d or mid, max_rd)
+                                d_csv = await _run_conc_stage(session, sc, "d", mid_d or mid, max_rd, node_info=d_info)
                                 if d_csv:
                                     _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
                                     summary_rows.append((sc, p_csv, d_csv))

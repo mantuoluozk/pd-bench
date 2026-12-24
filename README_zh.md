@@ -11,7 +11,7 @@
 
 [English](README.md) | **简体中文**
 
-一份精简 YAML，一条命令完成单机 P/D 摸底、有效性校验、推荐联测 `xPyD` 配比估算、吞吐预估与 SVG 曲线输出。
+一份精简 YAML，一条命令完成单机 P/D 摸底、有效性校验、推荐联测 `xPyD` 配比估算、吞吐预估与 PNG 曲线输出。
 
 </div>
 
@@ -24,14 +24,14 @@
   1. **P 阶段 1（并发探路）**：按并发 `4 → 8 → 16 → 32` 探测峰值 QPS（`Q_max`）；若吞吐仍在增长（`> 5%`）且未严重排队（`< 2×` TTFT SLA），自动倍增直到饱和或触及 `max_running_requests`。
   2. **P 阶段 2（RPS 精测）**：围绕 `0.60× ~ 1.15× Q_max` 发起开环 RPS 压测（默认匀速 `uniform`，可选泊松 `poisson`）；自动扩点直到出现连续 `2` 个有效 `FAIL` 确认上界，PASS/FAIL 间隔过大时自动二分补测。
   3. **D（稳态并发）**：闭环多波次压测（默认 `max(4 × conc, 36)` 条请求），默认由 P 端以 `99%` 前缀缓存命中率喂料（`d_feed_cache_hit: 0.99`）避免 P 成为瓶颈，全部 PASS 时自动向高并发扩点至 `max_running_requests`，剔除前 20% 预热请求并对齐 Prometheus 窗口。
-- **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率；D 端在所有场景下按 PD 常规部署保持 `--disable-radix-cache`。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
+- **严谨的 PD 前缀缓存校验**：校验 P 端 `disable_radix_cache` 状态与 Prometheus `Δcached_tokens / Δprompt_tokens` 实际命中率（warmup 自动校准 `chat_template` 长度）；D 端在无缓存/短文本场景保持 `--disable-radix-cache`，长上下文高缓存场景可开启 `--disaggregation-decode-enable-radix-cache`（工具自动按 DP 数预热）。无缓存场景（`cache_hit: 0.0`）单测 D 时，默认由 P 端以 `99%` 命中喂料，避免 P 成为 D 的瓶颈。
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
 - **灵活 SLA、Goodput 与离线重算**：在 `sla` 中直接按 `ttft_<指标>` / `tpot_<指标>` 填写所需阈值（单位 `ms`，支持 `mean` / `p50` / `p90` / `p95` / `p99`），例如 `sla: { ttft_p90: 4000, tpot_p90: 20 }`，也支持嵌套写法 `ttft_ms: { p90: 4000 }`。自动统计逐请求达标率 **Goodput（`goodput_pct` / `goodput_qps`）**，保存 `raw/*.jsonl` 与 `*.meta.json`，调整 SLA 时可直接离线重算。
 - **兼容 SGLang 与 vLLM**：基于标准 `/v1/chat/completions` 接口，自动识别 `sglang:*` 与 `vllm:*` Prometheus 指标（含队列、KV 使用率、抢占重算、前缀缓存命中率与投机解码平均接受长度 `spec_accept_length`；服务端开启 `--enable-metrics --enable-cache-report` 即可自动采集）。
 - **开箱可视化与 CSV 导出**：默认直接输出 `.png` 曲线图（无图形库时自动兜底 `.svg`），以及分阶段 `p.csv`/`d.csv`、合并 `summary.csv` 与 `report.md`（支持 `pd` 与 `p_only` 场景），方便直接用 Excel 或飞书表格汇总。
 
 ```text
-  config.yaml ──► 环境与参数体检 ──► P（并发探路 → RPS 精测） ──► D（稳态并发） ──► xPyD 配比 + 报告 + SVG
+  config.yaml ──► 环境与参数体检 ──► P（并发探路 → RPS 精测） ──► D（稳态并发） ──► xPyD 配比 + 报告 + PNG
 ```
 
 ---
@@ -88,9 +88,9 @@ python3 run.py -c configs/suite_example.yaml -s long_100k_1k_cache90
 
 ```text
 results/long_100k_1k_cache90/
-├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_rps.svg }
-├── d-<ts>/      { d.csv, raw/*.jsonl, raw/*.meta.json, charts/d_tpot_vs_conc.svg }
-└── report-<ts>/ { report.md, summary.csv, charts/*.svg }
+├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_rps.png }
+├── d-<ts>/      { d.csv, raw/*.jsonl, raw/*.meta.json, charts/d_tpot_vs_conc.png }
+└── report-<ts>/ { report.md, summary.csv, charts/*.png }
 ```
 
 ---
@@ -169,6 +169,7 @@ sweep:
   d:
     concurrency: [16, 32, 48, 64, 96]
     waves: 4                      # 请求数 = max(waves * conc, 36)
+    auto_expand: true             # 设为 false 则仅跑显式列出的档位，不自动扩探
 ```
 
 </details>

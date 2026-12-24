@@ -12,7 +12,8 @@ Executed automatically before each run (or standalone via `python3 run.py -c my.
 | :--- | :---: | :--- | :--- |
 | Router / D unreachable | `ERROR` | Cannot reach Router or D `/server_info` | Verify server liveness, ports, firewall, and container networking |
 | P-side RadixCache mismatch | `ERROR` | `cache_hit: 0.0` with `disable_radix_cache=false`, or cached scenario with `disable_radix_cache=true` | Restart P with the matching `--disable-radix-cache` flag (D-stage always needs P cache enabled for the 99% feed) |
-| D-side RadixCache enabled | `WARN` | Standard PD disaggregation with `disable_radix_cache=false` on D | Keep `--disable-radix-cache` on D unless explicitly benchmarking D-side incremental KV cache |
+| D-side RadixCache (scenario-aware) | `WARN` | Uncached/short workload with `disable_radix_cache=false`, OR long-context cached workload (`>= 32K`, `hit >= 50%`) with `disable_radix_cache=true` | Keep `--disable-radix-cache` for uncached/short workloads; for long-context cached workloads consider `--disaggregation-decode-enable-radix-cache` (never combine with D-side HiCache) |
+| Speculative decoding on synthetic prompts | `WARN` | `speculative_algorithm` enabled on D without `dataset_path` | Synthetic prompts yield lower `spec_accept_length` (conservative lower bound); real-world traffic achieves higher throughput, or use `dataset_path` / `SGLANG_SIMULATE_ACC_LEN` to align acceptance rate |
 | `max_running_requests` too low | `ERROR` / `WARN` | Server `max_running_requests < target_concurrency` | Increase `--max-running-requests` to `1.5×–2×` of max target concurrency |
 | KV memory near limit | `WARN` | Estimated peak KV tokens (accounting for `attn_dp_size`) > 95% of `max_total_num_tokens` | Lower max sweep concurrency, raise `--mem-fraction-static`, or review DP/TP settings |
 | `page_size` mismatch | `WARN` | Server KV `page_size` differs from YAML `page_size` | Align YAML `page_size` with server for exact prefix cache hit rate |
@@ -31,7 +32,7 @@ Printed at the end of each step log and recorded in the `flags` column of `summa
 | :--- | :--- | :--- |
 | `TRANSFER_FAILED` | `transfer_failed` or `bootstrap_failed` counter increased | P→D RDMA/RoCE KV transfer or bootstrap handshake failed. Check `--disaggregation-ib-device`, bootstrap port reachability, `MTU`/PFC/DSCP, and mooncake logs |
 | `KV_RETRACTION(N)` | `sglang:num_retracted_requests_total` increased | D-side KV cache pressure triggered request retraction/recompute. Reduce max concurrency or raise `--mem-fraction-static` |
-| `CACHE_HIT_MISMATCH` | Measured Prometheus hit rate drifted beyond `cache_hit_tol` (default ±2%) | Check `page_size` alignment, P-side KV memory capacity for warmup prefixes, or external traffic evicting cached blocks |
+| `CACHE_HIT_MISMATCH` | Measured Prometheus hit rate drifted beyond `cache_hit_tol` (default ±2%) | Check `page_size` alignment, P-side KV memory capacity for warmup prefixes, or external traffic evicting cached blocks (warmup automatically calibrates `chat_template` overhead via server `prompt_tokens`) |
 | `UNEXPECTED_CACHE_HIT` | Uncached (`0%`) run observed > 0.5% cache hit | P was not started with `--disable-radix-cache` or shared prefixes leaked |
 | `CACHE_COUNTER_MISSING` | Cached run could not read `sglang:cached_tokens_total` | Enable `--enable-metrics --enable-cache-report` on P (the tool sends 2× warmup requests to expose the counter) |
 | `CLIENT_BOTTLENECK` | P-stage `actual_send_rps < 0.95 × target_rps` | Client CPU/network saturated or `sweep.p.max_concurrency` semaphore too small; raise `max_concurrency` or use a less loaded client host |
@@ -49,6 +50,7 @@ Printed at the end of each step log and recorded in the `flags` column of `summa
 | `DECODE_PREALLOC_QUEUE(N)` | Peak D-side KV prealloc queue ≥ 4 | D-side KV memory tightening or bursty admissions; watch alongside `TOKEN_USAGE_CRITICAL` and `KV_RETRACTION` |
 | `TOKEN_USAGE_CRITICAL(x)` | Peak `sglang:token_usage` ≥ 0.95 | KV memory near exhaustion; higher concurrency risks `KV_RETRACTION` |
 | `OUTPUT_LEN_MISMATCH(a/b)` | > 5% of successful requests did not match target `output_len` | Server ignored `ignore_eos`, hit `max_model_len`, or stopped early |
+| `TIMEOUT_OUTLIER(N)` | `N` failed/timed-out tail requests exceeded the steady-state completion window | Excluded from `window_duration_s` so a single hung request does not collapse step QPS; inspect `raw/*.jsonl` if `N` grows |
 
 ---
 

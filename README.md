@@ -11,7 +11,7 @@
 
 **English** | [简体中文](README_zh.md)
 
-Measure single-node Prefill and Decode limits with automated validation, derive recommended `xPyD` ratios to validate, and generate reproducible reports and SVG curves from one YAML file and one command.
+Measure single-node Prefill and Decode limits with automated validation, derive recommended `xPyD` ratios to validate, and generate reproducible reports and PNG curves from one YAML file and one command.
 
 </div>
 
@@ -24,14 +24,14 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
   1. **P Stage 1 (Probe)**: Sweeps concurrency (`4 → 8 → 16 → 32`, auto-doubling while QPS keeps scaling `> 5%` and stops early on `>= 2×` TTFT SLA queueing or `max_running_requests`).
   2. **P Stage 2 (RPS baseline)**: Evaluates open-loop RPS across `0.60×–1.15× Q_max` (`uniform` by default; `poisson` optional), auto-extending until `2` consecutive FAILs confirm the upper boundary and bisecting wide PASS/FAIL gaps.
   3. **D (Steady state)**: Runs closed-loop multi-wave concurrency (default `max(4 × conc, 36)` requests) with P feeding at `99%` prefix cache hit (`d_feed_cache_hit: 0.99`) so P never bottlenecks D, auto-extending up to `max_running_requests` if needed, with 20% warmup trimming and aligned Prometheus snapshots.
-- **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
+- **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, and gives scenario-aware D-side RadixCache hints (`--disable-radix-cache` for uncached/short contexts; `--disaggregation-decode-enable-radix-cache` for long-context cached workloads with automatic DP-rank warmup). For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
 - **Flexible SLA, Goodput & offline re-scoring**: Specify only the metrics you need in `ms` using `ttft_<metric>` / `tpot_<metric>` (supported: `mean`, `p50`, `p90`, `p95`, `p99`), e.g. `sla: { ttft_p90: 4000, tpot_p90: 20 }`. Nested form (`ttft_ms: { p90: 4000 }`) also works. Per-request **Goodput (`goodput_pct` / `goodput_qps`)** is reported automatically, and `raw/*.jsonl` + `*.meta.json` are saved for offline re-evaluation.
 - **SGLang & vLLM compatible**: Standard `/v1/chat/completions` traffic with automatic Prometheus detection for `sglang:*` and `vllm:*` metrics (queues, KV usage, retractions, prefix cache hit rate, and speculative decoding `spec_accept_length`; simply start servers with `--enable-metrics --enable-cache-report`).
 - **Out-of-the-box charts & CSV export**: Generates `.png` curves directly (falling back to zero-dependency `.svg` only if PNG rendering is unavailable), along with per-stage `p.csv`/`d.csv`, combined `summary.csv`, and `report.md` (for both `pd` and `p_only` modes) ready for spreadsheets.
 
 ```text
-  config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► xPyD Ratio + Report + SVG
+  config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► xPyD Ratio + Report + PNG
 ```
 
 ---
@@ -88,9 +88,9 @@ Outputs are saved under `results/<scenario>/`:
 
 ```text
 results/long_100k_1k_cache90/
-├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_rps.svg }
-├── d-<ts>/      { d.csv, raw/*.jsonl, raw/*.meta.json, charts/d_tpot_vs_conc.svg }
-└── report-<ts>/ { report.md, summary.csv, charts/*.svg }
+├── p-<ts>/      { p.csv, raw/*.jsonl, raw/*.meta.json, charts/p_ttft_vs_rps.png }
+├── d-<ts>/      { d.csv, raw/*.jsonl, raw/*.meta.json, charts/d_tpot_vs_conc.png }
+└── report-<ts>/ { report.md, summary.csv, charts/*.png }
 ```
 
 ---
@@ -169,6 +169,7 @@ sweep:
   d:
     concurrency: [16, 32, 48, 64, 96]
     waves: 4                      # requests = max(waves * conc, 36)
+    auto_expand: true             # set false to strictly run only the listed concurrencies
 ```
 
 </details>

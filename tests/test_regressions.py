@@ -509,3 +509,34 @@ def test_ponly_report_and_pil_png(tmp_path):
     txt = md.read_text(encoding="utf-8")
     assert "Prefill-Only Benchmark Report" in txt
     assert "0.750 QPS" in txt
+
+
+def test_warmup_prefix_cache_dp_count(monkeypatch):
+    import asyncio
+    from pd_bench import runner
+    from pd_bench.config import BenchConfig, EndpointsConfig, SLAConfig, WorkloadConfig
+    from pd_bench.payloads import PayloadBuilder
+    from pd_bench.stats import RequestRecord
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:8000"),
+        workload=WorkloadConfig(input_len=1024, output_len=16, page_size=64, d_feed_cache_hit=0.99, allow_fake_prompt=True),
+        sla=SLAConfig(tpot_ms={"mean": 20.0}),
+    )
+    builder = PayloadBuilder(cfg.workload, role="d")
+    calls = []
+
+    async def _fake_send(session, url, payload, req_index, expected_prompt_tokens, expected_output_tokens, timeout_s, steady_checker):
+        calls.append(req_index)
+        return RequestRecord(
+            req_index=req_index, t_send=0.0, t_first=0.01, t_end=0.02,
+            prompt_tokens=expected_prompt_tokens, expected_prompt_tokens=expected_prompt_tokens,
+            completion_tokens=1, expected_output_tokens=1, cached_tokens=None,
+            ttft_ms=10.0, tpot_ms=None, e2e_ms=20.0, success=True,
+        )
+
+    monkeypatch.setattr(runner, "_send_one_chat", _fake_send)
+    ok, msg = asyncio.run(runner.warmup_prefix_cache(None, cfg, builder, warmup_count=8))
+    assert ok is True
+    assert "x8" in msg
+    assert len(calls) == 8

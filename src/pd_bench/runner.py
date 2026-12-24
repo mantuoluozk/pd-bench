@@ -128,16 +128,19 @@ async def warmup_prefix_cache(
     cfg: BenchConfig,
     builder: PayloadBuilder,
     model_id: Optional[str] = None,
+    warmup_count: int = 2,
 ) -> Tuple[bool, str]:
     if not cfg.workload.uses_prefix_cache(builder.role):
         return True, f"role={builder.role} cache_hit=0% (skipped prefix warmup)"
     url = f"{cfg.endpoints.router}/v1/chat/completions"
     payload = builder.warmup_payload(model_id=model_id)
     exp_in, _ = builder.expected_lengths(0)
+    total_warmups = max(2, int(warmup_count))
     cal_msg: Optional[str] = None
+
+    # First 2 warmups sequentially: 1st warms P prefix, 2nd sends full-length prompt (max_tokens=1)
+    # to measure exact server prompt_tokens including chat_template overhead and calibrate effective_hit_rate.
     for i in range(2):
-        # 2nd warmup uses a full-length prompt (max_tokens=1) so we also measure exact server prompt_tokens
-        # including chat_template overhead and calibrate effective_hit_rate for short inputs.
         if i == 1 and builder.dataset_rows is None:
             pl = dict(builder.build(-999, model_id=model_id))
             pl["max_tokens"] = 1
@@ -157,7 +160,28 @@ async def warmup_prefix_cache(
             return False, f"Warmup request {i+1} failed: {rec.error}"
         if i == 1 and rec.prompt_tokens > 0:
             cal_msg = builder.calibrate_effective_hit_rate(rec.prompt_tokens)
-    msg = f"Warmed P prefix KV cache ({builder.prefix_len} tokens x2)"
+
+    # Extra concurrent warmups (e.g. for D-side Decode RadixCache across multiple DP ranks).
+    if total_warmups > 2:
+        extra_tasks = [
+            _send_one_chat(
+                session,
+                url,
+                payload,
+                req_index=-(i + 1),
+                expected_prompt_tokens=builder.prefix_len or exp_in or 512,
+                expected_output_tokens=1,
+                timeout_s=min(cfg.workload.request_timeout_s, 180.0),
+                steady_checker=lambda: False,
+            )
+            for i in range(2, total_warmups)
+        ]
+        extra_recs = await asyncio.gather(*extra_tasks)
+        for idx_e, rec in enumerate(extra_recs, start=3):
+            if not rec.success:
+                return False, f"Warmup request {idx_e} failed: {rec.error}"
+
+    msg = f"Warmed prefix KV cache ({builder.prefix_len} tokens x{total_warmups})"
     if cal_msg:
         msg += f" | {cal_msg}"
     return True, msg

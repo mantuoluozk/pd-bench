@@ -12,7 +12,8 @@
 | :--- | :---: | :--- | :--- |
 | Router / D 节点不可达 | `ERROR` | 无法访问 Router 或 D `/server_info` | 检查服务是否存活、端口监听、防火墙与容器网络 |
 | P 端 RadixCache 配反 | `ERROR` | 测 `cache_hit: 0.0` 时 P 未开启 `--disable-radix-cache`，或测有缓存场景时 P 开启了 `--disable-radix-cache` | 按当前阶段重启 P 端调整 `--disable-radix-cache`；测无缓存场景的 D 阶段需开启 P 缓存以 `99%` 喂料 |
-| D 端开启了 RadixCache | `WARN` | 标准 PD 分离下 D 端 `disable_radix_cache=false` | 若非专门测试 D 端增量缓存特性，D 端通常建议加 `--disable-radix-cache` |
+| D 端 RadixCache（按场景提示） | `WARN` | 无缓存/短文本场景开启了 D 端缓存，或长上下文高缓存（`>= 32K` 且 `hit >= 50%`）场景关闭了 D 端缓存 | 无缓存/短文本建议保持 `--disable-radix-cache`；长上下文高缓存场景可开启 `--disaggregation-decode-enable-radix-cache` 共享前缀显存（严禁与 D 端 HiCache 同开） |
+| 投机解码 + 合成语料提示 | `WARN` | D 端开启了 `speculative_algorithm` 且未配置 `dataset_path` | 合成语料下实测 `spec_accept_length` 偏低（偏保守下界）；真实场景接受率更高时吞吐会相应提升，也可配 `dataset_path` 或 `SGLANG_SIMULATE_ACC_LEN` 对齐 |
 | `max_running_requests` 不足 | `ERROR` / `WARN` | 服务端 `max_running_requests < 目标并发` | 调大 `--max-running-requests` 至目标最大并发的 `1.5×–2×` |
 | KV 显存接近上限 | `WARN` | 按 `attn_dp_size` 估算的峰值 KV tokens 超过 `max_total_num_tokens` 的 95% | 降低最大压测并发、调大 `--mem-fraction-static` 或检查是否开启了合理的 DP/TP 切分 |
 | `page_size` 不一致 | `WARN` | 服务端 KV `page_size` 与 YAML 中 `page_size` 不同 | 修改 YAML 中 `page_size` 与服务端保持一致，保证前缀命中率对齐 |
@@ -31,7 +32,7 @@
 | :--- | :--- | :--- |
 | `TRANSFER_FAILED` | `transfer_failed` 或 `bootstrap_failed` 计数增长 | P→D 的 RoCE/RDMA 传输失败或 bootstrap 建连失败。检查 `--disaggregation-ib-device` 网卡健康状态、bootstrap 端口互通、`MTU`/PFC/DSCP 配置及 mooncake 日志 |
 | `KV_RETRACTION(N)` | `sglang:num_retracted_requests_total` 增长 | D 端 KV Cache 显存不足触发抢占回退。降低并发上限或提高 `--mem-fraction-static` |
-| `CACHE_HIT_MISMATCH` | 实测 Prometheus 缓存命中率偏离目标超过 `cache_hit_tol`（默认 ±2%） | 检查 `page_size` 对齐、P 端显存是否足够容纳预热前缀、是否有多余外部流量打入导致缓存被淘汰 |
+| `CACHE_HIT_MISMATCH` | 实测 Prometheus 缓存命中率偏离目标超过 `cache_hit_tol`（默认 ±2%） | 检查 `page_size` 对齐、P 端显存是否足够容纳预热前缀、是否有多余外部流量打入导致缓存被淘汰（工具已在预热阶段按服务端实测 `prompt_tokens` 自动校准 chat template 额外开销） |
 | `UNEXPECTED_CACHE_HIT` | 0% 缓存场景实测命中率 > 0.5% | P 端未加 `--disable-radix-cache` 或残留了共享前缀 |
 | `CACHE_COUNTER_MISSING` | 有缓存场景但读不到 `sglang:cached_tokens_total` | 确认 P 端已开启 `--enable-metrics --enable-cache-report`（工具会自动发 2 次预热以触发该指标暴露） |
 | `CLIENT_BOTTLENECK` | P 端实际发包速率 `actual_send_rps < 0.95 × target_rps` | 压测机 CPU/网络达到瓶颈或并发信号量 `max_concurrency` 过小；可适当调大 `sweep.p.max_concurrency` 或换负载更低的压测机 |
@@ -49,6 +50,7 @@
 | `DECODE_PREALLOC_QUEUE(N)` | D 端 KV 预分配排队峰值 ≥ 4 | D 端 KV 显存趋紧或批量建连集中涌入，结合 `TOKEN_USAGE_CRITICAL` 与 `KV_RETRACTION` 综合观察 |
 | `TOKEN_USAGE_CRITICAL(x)` | `sglang:token_usage` 峰值 ≥ 0.95 | KV 显存已逼近上限，继续提高并发极易触发 `KV_RETRACTION` |
 | `OUTPUT_LEN_MISMATCH(a/b)` | 超过 5% 的成功请求实际输出 token 数不等于目标 `output_len` | 服务端未正确处理 `ignore_eos`、触发了 `max_model_len` 截断或模型提前结束输出 |
+| `TIMEOUT_OUTLIER(N)` | 有 `N` 条超时/异常长尾失败请求超出正常稳态窗口 | 已自动剔除出窗口时长计算，避免单条卡死请求拉垮整档 QPS；若数量持续偏高需检查 `raw/*.jsonl` |
 
 ---
 
