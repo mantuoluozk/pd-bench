@@ -94,6 +94,7 @@ class PSweepConfig:
     trim_warmup_s: float = 5.0
     burstiness: float = float("inf")      # inf = uniform (default); 1.0 = poisson
     cooldown_s: float = 3.0
+    auto_expand: bool = True
 
 
 @dataclass
@@ -105,6 +106,7 @@ class DSweepConfig:
     trim_warmup_frac: float = 0.20        # Trim first 20% of requests (warmup ramp)
     min_conc_ratio: float = 0.70
     cooldown_s: float = 3.0
+    auto_expand: bool = True
 
 
 @dataclass
@@ -237,6 +239,7 @@ def _parse_p_sweep(raw: Dict[str, Any]) -> PSweepConfig:
             )
         ),
         cooldown_s=float(raw.get("cooldown_s", 3.0)),
+        auto_expand=bool(raw.get("auto_expand", True)),
     )
 
 
@@ -253,6 +256,7 @@ def _parse_d_sweep(raw: Dict[str, Any], default_conc: List[int]) -> DSweepConfig
         trim_warmup_frac=float(raw.get("trim_warmup_frac", 0.20)),
         min_conc_ratio=float(raw.get("min_conc_ratio", 0.70)),
         cooldown_s=float(raw.get("cooldown_s", 3.0)),
+        auto_expand=bool(raw.get("auto_expand", True)),
     )
 
 

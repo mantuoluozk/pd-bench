@@ -134,11 +134,19 @@ async def warmup_prefix_cache(
     url = f"{cfg.endpoints.router}/v1/chat/completions"
     payload = builder.warmup_payload(model_id=model_id)
     exp_in, _ = builder.expected_lengths(0)
+    cal_msg: Optional[str] = None
     for i in range(2):
+        # 2nd warmup uses a full-length prompt (max_tokens=1) so we also measure exact server prompt_tokens
+        # including chat_template overhead and calibrate effective_hit_rate for short inputs.
+        if i == 1 and builder.dataset_rows is None:
+            pl = dict(builder.build(-999, model_id=model_id))
+            pl["max_tokens"] = 1
+        else:
+            pl = payload
         rec = await _send_one_chat(
             session,
             url,
-            payload,
+            pl,
             req_index=-(i + 1),
             expected_prompt_tokens=builder.prefix_len or exp_in or 512,
             expected_output_tokens=1,
@@ -147,7 +155,12 @@ async def warmup_prefix_cache(
         )
         if not rec.success:
             return False, f"Warmup request {i+1} failed: {rec.error}"
-    return True, f"Warmed P prefix KV cache ({builder.prefix_len} tokens x2)"
+        if i == 1 and rec.prompt_tokens > 0:
+            cal_msg = builder.calibrate_effective_hit_rate(rec.prompt_tokens)
+    msg = f"Warmed P prefix KV cache ({builder.prefix_len} tokens x2)"
+    if cal_msg:
+        msg += f" | {cal_msg}"
+    return True, msg
 
 
 def _next_interval(rng: random.Random, rps: float, burstiness: float) -> float:
@@ -296,6 +309,51 @@ async def _take_delayed_snapshot(
     return await fetch_metrics(session, url, engine_type)
 
 
+async def _await_with_tail_watchdog(
+    tasks: List[asyncio.Task[None]],
+    records: List[RequestRecord],
+    total_reqs: int,
+    min_done_frac: float = 0.99,
+    min_grace_s: float = 60.0,
+) -> int:
+    """Await tasks, cancelling stalled tail orphans once >=99% of requests have finished."""
+    if not tasks:
+        return 0
+    threshold = max(1, int(math.ceil(total_reqs * min_done_frac)))
+    max_tail = max(2, total_reqs - threshold)
+    pending = set(tasks)
+    tail_started_at: Optional[float] = None
+    grace_s: Optional[float] = None
+    cancelled = 0
+
+    while pending:
+        done_cnt = len(tasks) - len(pending)
+        if done_cnt >= threshold and len(pending) <= max_tail:
+            now = time.perf_counter()
+            if tail_started_at is None:
+                tail_started_at = now
+                e2es = sorted(r.e2e_ms / 1000.0 for r in records if r.success and r.e2e_ms > 0)
+                p99_s = e2es[int(0.99 * (len(e2es) - 1))] if e2es else 10.0
+                grace_s = max(min_grace_s, 5.0 * p99_s)
+            remaining_wait = (tail_started_at + (grace_s or min_grace_s)) - now
+            if remaining_wait <= 0:
+                for t in list(pending):
+                    t.cancel()
+                    cancelled += 1
+                await asyncio.gather(*pending, return_exceptions=True)
+                print(
+                    f"  [WARN] Cancelled {cancelled} stalled tail request(s) after "
+                    f"{grace_s or min_grace_s:.1f}s grace window (>=99% completed).",
+                    flush=True,
+                )
+                break
+            wait_step = min(1.0, remaining_wait)
+        else:
+            wait_step = 1.0
+        _, pending = await asyncio.wait(pending, timeout=wait_step)
+    return cancelled
+
+
 async def run_p_step(
     session: aiohttp.ClientSession,
     cfg: BenchConfig,
@@ -352,6 +410,7 @@ async def run_p_step(
             async def _launch(pl: Dict[str, Any], r_idx: int, e_in: int, e_out: int) -> None:
                 async with sem:
                     state["inflight"] += 1
+                    t_start = time.perf_counter()
                     try:
                         rec = await _send_one_chat(
                             session, url, pl, r_idx, e_in, e_out,
@@ -359,6 +418,27 @@ async def run_p_step(
                             steady_checker=lambda: time.perf_counter() >= steady_start_t,
                         )
                         records.append(rec)
+                    except asyncio.CancelledError:
+                        t_now = time.perf_counter()
+                        records.append(
+                            RequestRecord(
+                                req_index=r_idx,
+                                t_send=t_start,
+                                t_first=None,
+                                t_end=t_now,
+                                prompt_tokens=e_in,
+                                expected_prompt_tokens=e_in,
+                                completion_tokens=0,
+                                expected_output_tokens=e_out,
+                                cached_tokens=None,
+                                ttft_ms=None,
+                                tpot_ms=None,
+                                e2e_ms=(t_now - t_start) * 1000.0,
+                                success=False,
+                                error="Timeout: cancelled by tail watchdog",
+                                in_steady_window=t_start >= steady_start_t,
+                            )
+                        )
                     finally:
                         state["inflight"] -= 1
 
@@ -373,7 +453,7 @@ async def run_p_step(
                     await asyncio.sleep(0)
 
         send_duration_s = time.perf_counter() - send_t0
-        await asyncio.gather(*tasks)
+        await _await_with_tail_watchdog(tasks, records, total_reqs)
     finally:
         done_ev.set()
         await live.stop()
@@ -521,6 +601,7 @@ async def run_closed_loop_step(
         peak_token_usage=d_delta.peak_token_usage,
         peak_decode_prealloc=d_delta.peak_decode_prealloc,
         peak_decode_transfer=d_delta.peak_decode_transfer,
+        mean_spec_accept_length=d_delta.mean_spec_accept_length,
         sample_count=d_delta.sample_count,
     )
 

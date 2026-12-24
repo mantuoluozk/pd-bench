@@ -377,3 +377,120 @@ def test_single_timeout_outlier_does_not_collapse_qps():
     assert summary.window_duration_s < 10.0
     assert summary.qps > 5.0
     assert "TIMEOUT_OUTLIER(1)" in summary.flags
+
+
+def test_kv_capacity_saturation_early_stop():
+    from pd_bench.cli import next_boundary_conc
+    from pd_bench.stats import StepSummary
+
+    def _d(conc: int, qps: float, prealloc: float, srv_run: float) -> StepSummary:
+        return StepSummary(
+            role="d", target_rps=None, target_concurrency=conc, window_duration_s=60.0,
+            total_requests=conc * 3, successful_requests=conc * 3, failed_requests=0, error_rate=0.0,
+            qps=qps, goodput_qps=qps, goodput_pct=100.0, scheduled_rps=qps, actual_send_rps=qps,
+            input_throughput=qps * 102400, output_throughput=qps * 1024, actual_concurrency=conc * 0.9,
+            effective_decode_conc=12.0, ttft_mean=2000.0, ttft_p50=2000.0, ttft_p90=22000.0,
+            ttft_p95=23000.0, ttft_p99=24000.0, tpot_mean=16.7, tpot_p50=16.7, tpot_p90=17.1,
+            tpot_p95=17.2, tpot_p99=17.4, itl_p99=50.0, e2e_mean=20000.0, target_cache_hit=0.99,
+            actual_cache_hit=0.99, server_running_peak=16.0, server_running_mean=srv_run,
+            server_queue_peak=0.0, server_token_usage_peak=0.80, decode_prealloc_peak=prealloc,
+            decode_transfer_peak=4.0, retracted_delta=0.0, transfer_failed_delta=0.0,
+            spec_accept_length=4.5, sla_pass=True, sla_violations="", valid=True,
+            flags=f"DECODE_PREALLOC_QUEUE({int(prealloc)})",
+        )
+
+    cand, reason = next_boundary_conc([_d(16, 0.65, 0.0, 14.7), _d(24, 0.64, 9.0, 15.6), _d(32, 0.66, 17.0, 15.6)], max_conc=128)
+    assert cand is None
+    assert "KV capacity saturated" in reason
+
+
+def test_warmup_calibrate_effective_hit_rate():
+    from pd_bench.config import WorkloadConfig
+    from pd_bench.payloads import PayloadBuilder
+
+    wl = WorkloadConfig(input_len=200, output_len=200, page_size=64, d_feed_cache_hit=0.99, allow_fake_prompt=True)
+    b = PayloadBuilder(wl, role="d")
+    assert b.prefix_len == 192
+    assert abs(b.effective_hit_rate - 0.96) < 1e-6
+    msg = b.calibrate_effective_hit_rate(216)
+    assert msg is not None
+    assert abs(b.effective_hit_rate - (192 / 216)) < 1e-6
+
+
+def test_tail_watchdog_cancels_orphan():
+    import asyncio
+    from pd_bench.runner import _await_with_tail_watchdog
+    from pd_bench.stats import RequestRecord
+
+    async def _run():
+        records = []
+        async def _fast(i: int):
+            await asyncio.sleep(0.01)
+            records.append(RequestRecord(
+                req_index=i, t_send=0.0, t_first=0.01, t_end=0.02,
+                prompt_tokens=10, expected_prompt_tokens=10, completion_tokens=1, expected_output_tokens=1,
+                cached_tokens=None, ttft_ms=10.0, tpot_ms=None, e2e_ms=20.0, success=True,
+            ))
+        async def _stuck():
+            await asyncio.sleep(10.0)
+
+        tasks = [asyncio.create_task(_fast(i)) for i in range(99)] + [asyncio.create_task(_stuck())]
+        cancelled = await _await_with_tail_watchdog(tasks, records, total_reqs=100, min_done_frac=0.99, min_grace_s=0.15)
+        return cancelled
+
+    assert asyncio.run(_run()) == 1
+
+
+def test_spec_accept_length_metrics_and_note():
+    from pd_bench.calculator import compute_sizing
+    from pd_bench.config import BenchConfig, EndpointsConfig, SLAConfig, WorkloadConfig
+    from pd_bench.metrics import MetricsSnapshot, compute_delta, inspect_server_info
+
+    prom = 'sglang:spec_accept_length{dp_rank="0"} 3.4\nsglang:spec_accept_length{dp_rank="1"} 3.8\n'
+    snap = MetricsSnapshot.from_text(prom)
+    assert snap.spec_accept_length is not None
+    assert abs(snap.spec_accept_length - 3.6) < 1e-6
+    delta = compute_delta(snap, snap, [snap])
+    assert delta.mean_spec_accept_length is not None
+    assert abs(delta.mean_spec_accept_length - 3.6) < 1e-6
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:8000"),
+        workload=WorkloadConfig(input_len=102400, output_len=1024, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"mean": 4000.0}, tpot_ms={"mean": 20.0}),
+    )
+    _, warns = inspect_server_info({"speculative_algorithm": "EAGLE", "disable_radix_cache": True}, "d", cfg, 16, test_role="d")
+    assert any("SGLANG_SIMULATE_ACC_LEN" in w for w in warns)
+
+    p_rows = [{"role": "p", "qps": 1.0, "input_throughput": 102400, "ttft_mean": 1500, "ttft_p90": 1800, "ttft_p99": 2000, "valid": True}]
+    d_rows = [{"role": "d", "target_concurrency": 8, "qps": 0.5, "output_throughput": 512, "tpot_mean": 18.0, "tpot_p90": 19.0, "tpot_p99": 19.5, "spec_accept_length": 3.6, "valid": True}]
+    sz = compute_sizing(p_rows, d_rows, cfg)
+    assert any("SGLANG_SIMULATE_ACC_LEN" in n and "3.60" in n for n in sz.notes)
+
+
+def test_ponly_report_and_pil_png(tmp_path):
+    from pd_bench.config import BenchConfig, EndpointsConfig, SLAConfig, WorkloadConfig
+    from pd_bench.plotting import _write_pil_png, write_curve_plots
+    from pd_bench.report import write_ponly_report
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:8000"),
+        workload=WorkloadConfig(input_len=131072, output_len=1, p_cache_hit=0.90, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"p90": 20000.0}),
+        scenario_name="test_ponly",
+        mode="p_only",
+    )
+    p_rows = [
+        {"role": "p", "target_rps": 0.75, "qps": 0.75, "input_throughput": 98304, "ttft_mean": 3000, "ttft_p90": 4500, "ttft_p99": 5000, "goodput_pct": 100.0, "actual_cache_hit": 0.90, "server_queue_peak": 0, "sla_pass": True, "valid": True},
+    ]
+    charts = write_curve_plots(tmp_path / "charts", "p_ttft_vs_rps", "P TTFT", "RPS", "TTFT (ms)", {"p90": [(0.75, 4500.0)]}, sla_lines=[("SLA p90<=20000", 20000.0)])
+    assert any(p.suffix == ".svg" for p in charts)
+    assert any(p.suffix == ".png" for p in charts)
+    pil_png = _write_pil_png(tmp_path / "pil_test.png", "PIL Test", "RPS", "TTFT", {"p90": [(0.5, 2000.0), (1.0, 4000.0)]}, sla_lines=[("SLA", 5000.0)])
+    assert pil_png is not None and pil_png.exists() and pil_png.stat().st_size > 100
+
+    md = tmp_path / "report.md"
+    write_ponly_report(md, p_rows, cfg, "p.csv", chart_paths=charts)
+    txt = md.read_text(encoding="utf-8")
+    assert "Prefill-Only Benchmark Report" in txt
+    assert "0.750 QPS" in txt

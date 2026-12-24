@@ -53,6 +53,7 @@ CSV_FIELDS = [
     "decode_transfer_peak",
     "retracted_delta",
     "transfer_failed_delta",
+    "spec_accept_length",
     "sla_pass",
     "sla_violations",
     "valid",
@@ -310,6 +311,74 @@ def print_sizing_console(sizing: SizingResult, scenario_name: str = "") -> None:
     print("-" * 92)
     for n in sizing.notes:
         print(f"Note: {n}")
+
+
+def write_ponly_report(
+    out_path: Path,
+    p_rows: List[Dict[str, Any]],
+    cfg: BenchConfig,
+    p_csv: str,
+    chart_paths: Optional[List[Path]] = None,
+) -> None:
+    """Write a structured Markdown report for `mode: p_only` scenarios."""
+    from .calculator import pick_best_row
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    p_best, _ = pick_best_row(
+        p_rows, "p", cfg.sla.ttft_ms, headroom_ms=cfg.sizing.kv_transfer_headroom_ms
+    )
+    gpus_p = max(1, cfg.gpus_per_node.p)
+    lines: List[str] = [
+        f"# Prefill-Only Benchmark Report — {cfg.scenario_name}",
+        "",
+        "## 1. Scenario & SLA",
+        f"- **Scenario**: `{cfg.scenario_name}` (`mode={cfg.mode}`)",
+        f"- **Workload**: input={cfg.workload.input_len}, output={cfg.workload.output_len}, "
+        f"p_cache_hit={cfg.workload.p_cache_hit:.2%}",
+        f"- **SLA TTFT (ms)**: `{cfg.sla.ttft_ms or 'none'}`",
+        f"- **GPUs / P node**: {gpus_p}",
+        f"- **Source CSV**: P=`{p_csv}`",
+        "",
+        "## 2. Single-Node Prefill Limit (Best Valid PASS)",
+    ]
+    if p_best is not None:
+        qps = float(p_best.get("qps") or 0.0)
+        in_tps = float(p_best.get("input_throughput") or 0.0)
+        ttft_m = float(p_best.get("ttft_mean") or 0.0)
+        ttft_p90 = float(p_best.get("ttft_p90") or 0.0)
+        ttft_p99 = float(p_best.get("ttft_p99") or 0.0)
+        gp = float(p_best.get("goodput_pct") or 0.0)
+        hit_raw = p_best.get("actual_cache_hit")
+        hit_s = f", hit={float(hit_raw):.1%}" if hit_raw not in (None, "") else ""
+        lines.extend([
+            f"- **1P Best PASS**: **{qps:.3f} QPS** ({in_tps:,.0f} input tok/s, **{in_tps / gpus_p:,.0f} tok/s/GPU**) "
+            f"— TTFT: mean={ttft_m:.1f}ms, p90={ttft_p90:.1f}ms, p99={ttft_p99:.1f}ms (goodput={gp:.1f}%{hit_s})",
+        ])
+    else:
+        lines.append("- **1P Best PASS**: None (no valid row passed the configured TTFT SLA)")
+
+    lines.extend([
+        "",
+        "## 3. Sweep Results",
+        "",
+        "| Target RPS | QPS | Input tok/s | tok/s/GPU | TTFT Mean (ms) | TTFT P90 (ms) | TTFT P99 (ms) | Goodput (%) | Queue Peak | SLA | Valid |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |",
+    ])
+    ordered = sorted(p_rows, key=lambda r: float(r.get("target_rps") or 0.0))
+    for r in ordered:
+        in_tps = float(r.get("input_throughput") or 0.0)
+        sla_s = "PASS" if str(r.get("sla_pass", "")).lower() == "true" else "FAIL"
+        val_s = "VALID" if str(r.get("valid", "true")).lower() == "true" else f"INVALID ({r.get('flags', '')})"
+        lines.append(
+            f"| {float(r.get('target_rps') or 0):g} | {float(r.get('qps') or 0):.3f} | {in_tps:,.0f} | {in_tps / gpus_p:,.0f} "
+            f"| {float(r.get('ttft_mean') or 0):.1f} | {float(r.get('ttft_p90') or 0):.1f} | {float(r.get('ttft_p99') or 0):.1f} "
+            f"| {float(r.get('goodput_pct') or 0):.1f}% | {float(r.get('server_queue_peak') or 0):.0f} | {sla_s} | {val_s} |"
+        )
+    if chart_paths:
+        lines.extend(["", "## 4. Charts"])
+        for cp in chart_paths:
+            lines.append(f"- `{cp.name}`")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_combined_csv(

@@ -132,6 +132,7 @@ class StepSummary:
     valid: bool
     flags: str
     raw_path: str = ""
+    spec_accept_length: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -388,6 +389,11 @@ def aggregate_step(
                 metrics_delta.delta_transfer_failed is not None
                 or metrics_delta.delta_bootstrap_failed is not None
             )
+            else None
+        ),
+        spec_accept_length=(
+            round(metrics_delta.mean_spec_accept_length, 3)
+            if metrics_delta and metrics_delta.mean_spec_accept_length is not None
             else None
         ),
         sla_pass=sla_pass,

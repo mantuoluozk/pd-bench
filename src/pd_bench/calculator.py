@@ -308,9 +308,35 @@ def compute_sizing(
         )
     max_prealloc_q = max((_to_float(r.get("decode_prealloc_peak"), 0.0) for r in d_rows), default=0.0)
     if max_prealloc_q >= 4:
+        valid_d = sorted(
+            [r for r in d_rows if _to_bool(r.get("valid", True), True)],
+            key=lambda r: _to_float(r.get("target_concurrency", r.get("concurrency", 0))),
+        )
+        kv_bound = (
+            len(valid_d) >= 2
+            and _to_float(valid_d[-1].get("decode_prealloc_peak"), 0.0) >= 4
+            and _to_float(valid_d[-1].get("qps"), 0.0) <= _to_float(valid_d[-2].get("qps"), 0.0) * 1.05
+        )
+        if kv_bound:
+            eff_slots = _to_float(valid_d[-1].get("server_running_mean"), 0.0)
+            slot_str = f" (effective running slots ~{eff_slots:.1f})" if eff_slots > 0 else ""
+            notes.append(
+                f"D-side appears KV-capacity bound{slot_str}: peak decode_prealloc_queue={int(max_prealloc_q)} "
+                "and QPS plateaued at higher concurrency. Increase KV memory headroom or DP size to scale further."
+            )
+        else:
+            notes.append(
+                f"Observed D-side KV prealloc queue buildup (peak decode_prealloc_queue={int(max_prealloc_q)}). "
+                "Consider increasing D KV memory headroom or reducing max concurrency."
+            )
+    d_spec_lens = [_to_opt_float(r.get("spec_accept_length")) for r in d_rows]
+    d_spec_vals = [v for v in d_spec_lens if v is not None and v > 0]
+    if d_spec_vals and not cfg.workload.dataset_path:
+        avg_sal = sum(d_spec_vals) / len(d_spec_vals)
         notes.append(
-            f"Observed D-side KV prealloc queue buildup (peak decode_prealloc_queue={int(max_prealloc_q)}). "
-            "Consider increasing D KV memory headroom or reducing max concurrency."
+            f"Speculative decoding active on D (measured avg accept length={avg_sal:.2f} on synthetic prompts). "
+            "On real-world workloads with higher acceptance rates, D throughput will be higher "
+            "(or set a fixed SGLANG_SIMULATE_ACC_LEN to simulate real-world acceptance rates)."
         )
     max_kv_usage = max((_to_float(r.get("server_token_usage_peak"), 0.0) for r in d_rows), default=0.0)
     if max_kv_usage >= 0.95:

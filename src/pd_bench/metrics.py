@@ -33,6 +33,11 @@ DECODE_TRANSFER_METRIC = "sglang:num_decode_transfer_queue_reqs"
 BOOTSTRAP_FAILED_METRIC = "sglang:num_bootstrap_failed_reqs_total"
 TRANSFER_FAILED_METRIC = "sglang:num_transfer_failed_reqs_total"
 PREFILL_RETRIES_METRIC = "sglang:num_prefill_retries_total"
+SPEC_ACCEPT_LEN_METRICS = (
+    "sglang:spec_accept_length",
+    "sglang:avg_spec_accept_length",
+    "sglang:spec_decode_avg_accept_len",
+)
 
 # vLLM Prometheus metrics (v0 & v1 engine naming)
 VLLM_CACHED_METRICS = ("vllm:prefix_cache_hits_total", "vllm:gpu_prefix_cache_hits_total")
@@ -121,6 +126,8 @@ def gauge_metric(
         key = (s.labels.get("dp_rank", "0"), s.labels.get("pp_rank", "0"))
         if key not in groups or s.value > groups[key]:
             groups[key] = s.value
+    if mode == "mean_dp":
+        return sum(groups.values()) / len(groups) if groups else None
     return sum(groups.values())
 
 
@@ -141,6 +148,7 @@ class MetricsSnapshot:
     bootstrap_failed_total: Optional[float] = None
     transfer_failed_total: Optional[float] = None
     prefill_retries_total: Optional[float] = None
+    spec_accept_length: Optional[float] = None
 
     @classmethod
     def from_text(cls, text: str, engine_type: Optional[str] = None) -> "MetricsSnapshot":
@@ -150,6 +158,13 @@ class MetricsSnapshot:
             for n in names:
                 v = sum_metric(s, n, eng)
                 if v is not None:
+                    return v
+            return None
+
+        def _first_gauge(names: Tuple[str, ...], eng: Optional[str] = None, mode: str = "mean_dp") -> Optional[float]:
+            for n in names:
+                v = gauge_metric(s, n, eng, mode=mode)
+                if v is not None and v > 0:
                     return v
             return None
 
@@ -181,6 +196,7 @@ class MetricsSnapshot:
             bootstrap_failed_total=sum_metric(s, BOOTSTRAP_FAILED_METRIC, engine_type),
             transfer_failed_total=sum_metric(s, TRANSFER_FAILED_METRIC, engine_type),
             prefill_retries_total=sum_metric(s, PREFILL_RETRIES_METRIC, engine_type),
+            spec_accept_length=_first_gauge(SPEC_ACCEPT_LEN_METRICS, engine_type, mode="mean_dp"),
         )
 
 
@@ -210,6 +226,7 @@ class MetricsDelta:
     peak_decode_transfer: Optional[float] = None
     peak_bootstrap_queue: Optional[float] = None
     peak_prefill_inflight: Optional[float] = None
+    mean_spec_accept_length: Optional[float] = None
     sample_count: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
@@ -264,6 +281,9 @@ def compute_delta(
         rr = _vals("running_reqs")
         if rr:
             out.mean_running_reqs = sum(rr) / len(rr)
+        sal = [v for v in _vals("spec_accept_length") if v > 0]
+        if sal:
+            out.mean_spec_accept_length = sum(sal) / len(sal)
     return out
 
 
@@ -467,6 +487,20 @@ def inspect_server_info(
                 f"= {est_kv:,}{dp_note}) exceeds 95% of max_total_num_tokens ({max_tokens:,}). "
                 "Expect KV preemption/retraction at high concurrency."
             )
+
+    spec_algo = info.get("speculative_algorithm")
+    if (
+        (node_role == "d" or test_role == "single")
+        and spec_algo
+        and str(spec_algo).lower() not in ("none", "null", "false")
+        and not cfg.workload.dataset_path
+    ):
+        warnings.append(
+            f"[{node_role.upper()}] speculative_algorithm={spec_algo} with synthetic prompts: "
+            "acceptance length is typically lower on synthetic text than on real-world workloads "
+            "(throughput will be higher on real datasets, or you can set a fixed SGLANG_SIMULATE_ACC_LEN "
+            "on D to simulate real-world acceptance length)."
+        )
 
     return errors, warnings
 

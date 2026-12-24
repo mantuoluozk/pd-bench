@@ -23,6 +23,7 @@ from .report import (
     print_sizing_console,
     write_raw_jsonl,
     write_combined_csv,
+    write_ponly_report,
     write_sizing_report,
     write_step_meta,
 )
@@ -183,6 +184,31 @@ def next_boundary_conc(
     failing = [s for s in valid if not s.sla_pass]
 
     if passing and not failing:
+        ordered_v = sorted(valid, key=lambda s: s.target_concurrency)
+        # Early-stop if D-side KV memory is physically saturated (prealloc queue growing while QPS & running slots plateau).
+        if len(ordered_v) >= 2:
+            prev_s, last_s = ordered_v[-2], ordered_v[-1]
+            prev_pre = prev_s.decode_prealloc_peak or 0.0
+            last_pre = last_s.decode_prealloc_peak or 0.0
+            if prev_pre >= 4 and last_pre >= 4:
+                qps_flat = prev_s.qps > 0 and last_s.qps <= prev_s.qps * 1.05
+                run_flat = (
+                    prev_s.server_running_mean is not None
+                    and last_s.server_running_mean is not None
+                    and prev_s.server_running_mean > 0
+                    and last_s.server_running_mean <= prev_s.server_running_mean * 1.05
+                )
+                if qps_flat or run_flat:
+                    slot_note = (
+                        f", srv_run≈{last_s.server_running_mean:.1f}"
+                        if last_s.server_running_mean is not None
+                        else ""
+                    )
+                    return (
+                        None,
+                        f"KV capacity saturated (DECODE_PREALLOC_QUEUE={int(last_pre)}, "
+                        f"QPS plateaued at {last_s.qps:.2f}{slot_note})",
+                    )
         cur_max = max(s.target_concurrency for s in valid)
         if max(tried) >= max_conc:
             return None, f"reached server max_running_requests ceiling ({max_conc})"
@@ -334,7 +360,7 @@ async def _run_p_stage(
 
     # Auto-expand or bisect if the initial RPS sweep did not bracket the SLA boundary.
     extra = 0
-    while True:
+    while cfg.sweep.p.auto_expand:
         next_rps, reason = next_boundary_rps(summaries, max_extra_steps=12, extra_used=extra)
         if next_rps is None:
             if reason:
@@ -420,7 +446,7 @@ async def _run_conc_stage(
 
     max_conc = server_max_running if server_max_running else max(sw.concurrency) * 4
     extra = 0
-    while True:
+    while sw.auto_expand:
         next_c, reason = next_boundary_conc(summaries, max_conc=max_conc, max_extra_steps=16, extra_used=extra)
         if next_c is None:
             if reason:
@@ -475,7 +501,28 @@ def _recompute_from_raw(csv_path: Path, role: str, cfg: BenchConfig) -> list:
     return out
 
 
+def _run_ponly_calc(cfg: BenchConfig, p_csv: Optional[Path], use_raw: bool, report_dir: Optional[str]) -> int:
+    p_path = p_csv or _find_latest_csv(cfg, "p")
+    if not p_path or not p_path.exists():
+        print(f"[ERROR] P CSV not found: {p_path}")
+        return 2
+    p_rows = _recompute_from_raw(p_path, "p", cfg) if use_raw else load_csv_rows(p_path)
+    out_dir = Path(report_dir) if report_dir else _scenario_root(cfg) / f"report-{_timestamp()}"
+    charts_dir = out_dir / "charts"
+    charts = plot_role_rows(p_rows, "p", cfg, charts_dir)
+    summary_csv = write_combined_csv(out_dir / "summary.csv", cfg.scenario_name, p_rows, [])
+    report_md = out_dir / "report.md"
+    write_ponly_report(report_md, p_rows, cfg, str(p_path), chart_paths=charts)
+    print(f"\nSaved report: {report_md}")
+    print(f"Saved CSV   : {summary_csv}")
+    for cp in charts:
+        print(f"Saved chart : {cp}")
+    return 0
+
+
 def _run_calc(cfg: BenchConfig, p_csv: Optional[Path], d_csv: Optional[Path], use_raw: bool, report_dir: Optional[str]) -> int:
+    if cfg.mode == "p_only" and d_csv is None:
+        return _run_ponly_calc(cfg, p_csv, use_raw, report_dir)
     p_path = p_csv or _find_latest_csv(cfg, "p")
     d_path = d_csv or _find_latest_csv(cfg, "d")
     if not p_path or not p_path.exists():
@@ -540,7 +587,11 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             if not ok and not args.skip_check:
                 return 2
             res = await _run_p_stage(session, cfg, model_id, max_run)
-            return 0 if res else 3
+            if not res:
+                return 3
+            if cfg.mode == "p_only" and only is None:
+                return _run_ponly_calc(cfg, res, use_raw=False, report_dir=args.report_dir)
+            return 0
 
         if only == "d":
             ok, model_id, max_run, _ = await _run_check(session, cfg, role="d")
@@ -651,38 +702,51 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
             print(f"  - {sc.scenario_name:<26} -> {act:<8} ({reason})")
 
         summary_rows = []
+        failed_scenarios: List[tuple[str, str]] = []
         for sc, act, _ in plan:
             if act == "skip":
                 continue
             print(f"\n================ Scenario: {sc.scenario_name} ({act}) ================")
-            if act == "p":
-                ok, mid, max_r, _ = await _run_check(session, sc, role="p")
-                if ok or args.skip_check:
-                    await _run_p_stage(session, sc, mid, max_r)
-            elif act == "d_calc":
-                ok, mid, max_r, _ = await _run_check(session, sc, role="d")
-                if ok or args.skip_check:
-                    d_csv = await _run_conc_stage(session, sc, "d", mid, max_r)
-                    if d_csv:
-                        p_csv = _find_latest_csv(sc, "p")
-                        _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
+            try:
+                if act == "p":
+                    ok, mid, max_r, _ = await _run_check(session, sc, role="p")
+                    if ok or args.skip_check:
+                        p_csv = await _run_p_stage(session, sc, mid, max_r)
+                        if p_csv and sc.mode == "p_only":
+                            _run_ponly_calc(sc, p_csv, use_raw=False, report_dir=None)
+                elif act == "d_calc":
+                    ok, mid, max_r, _ = await _run_check(session, sc, role="d")
+                    if ok or args.skip_check:
+                        d_csv = await _run_conc_stage(session, sc, "d", mid, max_r)
+                        if d_csv:
+                            p_csv = _find_latest_csv(sc, "p")
+                            _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
+                            summary_rows.append((sc, p_csv, d_csv))
+                elif act == "pd_calc":
+                    ok_p, mid, max_rp, _ = await _run_check(session, sc, role="p")
+                    if ok_p or args.skip_check:
+                        p_csv = await _run_p_stage(session, sc, mid, max_rp)
+                        if p_csv:
+                            ok_d, mid_d, max_rd, _ = await _run_check(session, sc, role="d")
+                            if ok_d or args.skip_check:
+                                d_csv = await _run_conc_stage(session, sc, "d", mid_d or mid, max_rd)
+                                if d_csv:
+                                    _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
+                                    summary_rows.append((sc, p_csv, d_csv))
+                elif act == "calc":
+                    p_csv = _find_latest_csv(sc, "p")
+                    d_csv = _find_latest_csv(sc, "d")
+                    _run_calc(sc, p_csv, d_csv, use_raw=args.raw, report_dir=None)
+                    if sc.mode != "p_only":
                         summary_rows.append((sc, p_csv, d_csv))
-            elif act == "pd_calc":
-                ok_p, mid, max_rp, _ = await _run_check(session, sc, role="p")
-                if ok_p or args.skip_check:
-                    p_csv = await _run_p_stage(session, sc, mid, max_rp)
-                    if p_csv:
-                        ok_d, mid_d, max_rd, _ = await _run_check(session, sc, role="d")
-                        if ok_d or args.skip_check:
-                            d_csv = await _run_conc_stage(session, sc, "d", mid_d or mid, max_rd)
-                            if d_csv:
-                                _run_calc(sc, p_csv, d_csv, use_raw=False, report_dir=None)
-                                summary_rows.append((sc, p_csv, d_csv))
-            elif act == "calc":
-                p_csv = _find_latest_csv(sc, "p")
-                d_csv = _find_latest_csv(sc, "d")
-                _run_calc(sc, p_csv, d_csv, use_raw=args.raw, report_dir=None)
-                summary_rows.append((sc, p_csv, d_csv))
+            except Exception as exc:
+                print(f"[ERROR] Scenario {sc.scenario_name} ({act}) failed: {exc}; continuing with next scenario.")
+                failed_scenarios.append((sc.scenario_name, str(exc)))
+
+    if failed_scenarios:
+        print("\n=== Batch Mode Failures ===")
+        for name, err in failed_scenarios:
+            print(f"  - {name}: {err}")
 
     if p_disabled:
         print(

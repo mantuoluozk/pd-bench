@@ -128,6 +128,96 @@ def write_svg_curve(
     return out_path
 
 
+def _write_pil_png(
+    out_path: Path,
+    title: str,
+    x_label: str,
+    y_label: str,
+    series: Dict[str, List[Tuple[float, float]]],
+    sla_lines: Optional[List[Tuple[str, float]]] = None,
+    invalid_points: Optional[List[Tuple[float, float]]] = None,
+) -> Optional[Path]:
+    """Fallback PNG renderer using Pillow when matplotlib/cairosvg are unavailable."""
+    try:
+        from PIL import Image, ImageDraw  # type: ignore
+    except Exception:
+        return None
+    w, h = 920, 520
+    ml, mr, mt, mb = 84, 36, 56, 66
+    pw, ph = w - ml - mr, h - mt - mb
+
+    all_x = [x for pts in series.values() for x, _ in pts]
+    all_y = [y for pts in series.values() for _, y in pts]
+    if sla_lines:
+        all_y.extend(y for _, y in sla_lines)
+    if invalid_points:
+        all_x.extend(x for x, _ in invalid_points)
+        all_y.extend(y for _, y in invalid_points)
+    if not all_x or not all_y:
+        all_x, all_y = [0.0, 1.0], [0.0, 1.0]
+    x0, x1 = _nice_bounds(all_x, pad_frac=0.08)
+    y0, y1 = _nice_bounds(all_y, pad_frac=0.14)
+    y0 = 0.0 if y0 < (y1 - y0) * 0.25 else y0
+
+    def sx(x: float) -> int:
+        return int(round(ml + (x - x0) / max(1e-9, x1 - x0) * pw))
+
+    def sy(y: float) -> int:
+        return int(round(mt + ph - (y - y0) / max(1e-9, y1 - y0) * ph))
+
+    img = Image.new("RGB", (w, h), "#ffffff")
+    draw = ImageDraw.Draw(img)
+    draw.text((w // 2 - len(title) * 3, 18), title, fill="#111827")
+
+    for i in range(6):
+        frac = i / 5.0
+        yg = int(round(mt + ph - frac * ph))
+        yv = y0 + frac * (y1 - y0)
+        draw.line([(ml, yg), (ml + pw, yg)], fill="#e5e7eb", width=1)
+        draw.text((12, yg - 6), f"{yv:.1f}", fill="#4b5563")
+        xg = int(round(ml + frac * pw))
+        xv = x0 + frac * (x1 - x0)
+        draw.line([(xg, mt), (xg, mt + ph)], fill="#f3f4f6", width=1)
+        draw.text((xg - 14, mt + ph + 10), f"{xv:.2f}", fill="#4b5563")
+
+    draw.line([(ml, mt), (ml, mt + ph)], fill="#374151", width=2)
+    draw.line([(ml, mt + ph), (ml + pw, mt + ph)], fill="#374151", width=2)
+    draw.text((ml + pw // 2 - len(x_label) * 3, h - 24), x_label, fill="#111827")
+    draw.text((10, mt - 24), y_label, fill="#111827")
+
+    if sla_lines:
+        for lbl, yv in sla_lines:
+            yy = sy(yv)
+            for dx in range(ml, ml + pw, 12):
+                draw.line([(dx, yy), (min(dx + 7, ml + pw), yy)], fill="#dc2626", width=2)
+            draw.text((ml + pw - len(lbl) * 6 - 8, max(mt, yy - 16)), lbl, fill="#dc2626")
+
+    colors = ["#2563eb", "#0f766e", "#d97706", "#7c3aed", "#dc2626"]
+    leg_x, leg_y = ml + 12, mt + 10
+    for idx, (label, pts) in enumerate(series.items()):
+        if not pts:
+            continue
+        pts_sorted = sorted(pts, key=lambda t: t[0])
+        col = colors[idx % len(colors)]
+        coords = [(sx(x), sy(y)) for x, y in pts_sorted]
+        if len(coords) >= 2:
+            draw.line(coords, fill=col, width=3)
+        for cx, cy in coords:
+            draw.ellipse([(cx - 4, cy - 4), (cx + 4, cy + 4)], fill=col, outline="#ffffff")
+        draw.rectangle([(leg_x, leg_y), (leg_x + 14, leg_y + 6)], fill=col)
+        draw.text((leg_x + 20, leg_y - 3), label, fill="#1f2937")
+        leg_x += 120
+
+    if invalid_points:
+        for x, y in invalid_points:
+            cx, cy = sx(x), sy(y)
+            draw.line([(cx - 5, cy - 5), (cx + 5, cy + 5)], fill="#6b7280", width=2)
+            draw.line([(cx - 5, cy + 5), (cx + 5, cy - 5)], fill="#6b7280", width=2)
+
+    img.save(out_path)
+    return out_path
+
+
 def write_curve_plots(
     out_dir: Path,
     stem: str,
@@ -138,19 +228,19 @@ def write_curve_plots(
     sla_lines: Optional[List[Tuple[str, float]]] = None,
     invalid_points: Optional[List[Tuple[float, float]]] = None,
 ) -> List[Path]:
-    """Always writes zero-dependency SVG; also writes PNG if matplotlib is installed."""
+    """Always writes zero-dependency SVG; also writes PNG via matplotlib, cairosvg, or Pillow."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    written: List[Path] = [
-        write_svg_curve(
-            out_dir / f"{stem}.svg",
-            title=title,
-            x_label=x_label,
-            y_label=y_label,
-            series=series,
-            sla_lines=sla_lines,
-            invalid_points=invalid_points,
-        )
-    ]
+    svg_path = write_svg_curve(
+        out_dir / f"{stem}.svg",
+        title=title,
+        x_label=x_label,
+        y_label=y_label,
+        series=series,
+        sla_lines=sla_lines,
+        invalid_points=invalid_points,
+    )
+    written: List[Path] = [svg_path]
+    png_path = out_dir / f"{stem}.png"
     try:
         import matplotlib  # type: ignore
 
@@ -187,10 +277,31 @@ def write_curve_plots(
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=9)
         fig.tight_layout()
-        png_path = out_dir / f"{stem}.png"
         fig.savefig(png_path)
         plt.close(fig)
         written.append(png_path)
+        return written
     except Exception:
         pass
+
+    try:
+        import cairosvg  # type: ignore
+
+        cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), scale=2.0)
+        written.append(png_path)
+        return written
+    except Exception:
+        pass
+
+    pil_out = _write_pil_png(
+        png_path,
+        title=title,
+        x_label=x_label,
+        y_label=y_label,
+        series=series,
+        sla_lines=sla_lines,
+        invalid_points=invalid_points,
+    )
+    if pil_out is not None:
+        written.append(pil_out)
     return written

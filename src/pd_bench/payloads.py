@@ -177,6 +177,22 @@ class PayloadBuilder:
             return in_len, out_len
         return self.input_len, self.output_len
 
+    def calibrate_effective_hit_rate(self, actual_prompt_tokens: int) -> Optional[str]:
+        """Re-calibrate effective_hit_rate against server-reported prompt_tokens (handles chat-template overhead)."""
+        if self.dataset_rows is not None or self.prefix_len <= 0 or actual_prompt_tokens <= self.prefix_len:
+            return None
+        new_rate = self.prefix_len / float(actual_prompt_tokens)
+        old_rate = self.effective_hit_rate
+        if abs(new_rate - old_rate) > 0.005:
+            self.effective_hit_rate = new_rate
+            delta = actual_prompt_tokens - self.input_len
+            return (
+                f"[{self.role.upper()}] calibrated effective target_cache_hit "
+                f"{old_rate:.4f} -> {new_rate:.4f} (prefix={self.prefix_len} / server_prompt={actual_prompt_tokens}, "
+                f"template_delta={delta:+d} tok)"
+            )
+        return None
+
     def warmup_payload(self, model_id: Optional[str] = None) -> Dict[str, Any]:
         if self.dataset_rows is not None:
             return self.build(0, model_id=model_id)
