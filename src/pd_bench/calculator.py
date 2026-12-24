@@ -320,9 +320,15 @@ def compute_sizing(
         if kv_bound:
             eff_slots = _to_float(valid_d[-1].get("server_running_mean"), 0.0)
             slot_str = f" (effective running slots ~{eff_slots:.1f})" if eff_slots > 0 else ""
+            drc_hint = (
+                " For cached long-context workloads, enabling --disaggregation-decode-enable-radix-cache on D "
+                "can share prefix KV pages and unlock higher concurrency."
+                if cfg.workload.p_cache_hit >= 0.5 and cfg.workload.input_len >= 32768
+                else ""
+            )
             notes.append(
                 f"D-side appears KV-capacity bound{slot_str}: peak decode_prealloc_queue={int(max_prealloc_q)} "
-                "and QPS plateaued at higher concurrency. Increase KV memory headroom or DP size to scale further."
+                f"and QPS plateaued at higher concurrency. Increase KV memory headroom or DP size to scale further.{drc_hint}"
             )
         else:
             notes.append(

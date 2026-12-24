@@ -476,6 +476,7 @@ def test_spec_accept_length_metrics_and_note():
     )
     _, warns = inspect_server_info({"speculative_algorithm": "EAGLE", "disable_radix_cache": True}, "d", cfg, 16, test_role="d")
     assert any("SGLANG_SIMULATE_ACC_LEN" in w for w in warns)
+    assert any("disaggregation-decode-enable-radix-cache" in w for w in warns)
 
     p_rows = [{"role": "p", "qps": 1.0, "input_throughput": 102400, "ttft_mean": 1500, "ttft_p90": 1800, "ttft_p99": 2000, "valid": True}]
     d_rows = [{"role": "d", "target_concurrency": 8, "qps": 0.5, "output_throughput": 512, "tpot_mean": 18.0, "tpot_p90": 19.0, "tpot_p99": 19.5, "spec_accept_length": 3.6, "valid": True}]

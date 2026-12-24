@@ -462,10 +462,26 @@ def inspect_server_info(
                         "but P server reports disable_radix_cache=true."
                     )
     elif node_role == "d":
+        long_cached = cfg.workload.p_cache_hit >= 0.5 and cfg.workload.input_len >= 32768
         if disable_rc is False:
+            if long_cached:
+                dp_sz = info.get("attn_dp_size") or info.get("dp_size") or 1
+                dp_hint = f" (ensure >= {dp_sz} warmup requests cover all DP ranks)" if isinstance(dp_sz, int) and dp_sz > 1 else ""
+                warnings.append(
+                    f"[D] Decode RadixCache is enabled (disable_radix_cache=false) for long-context cached workload{dp_hint}; "
+                    "do NOT combine with D-side HiCache."
+                )
+            else:
+                warnings.append(
+                    "[D] server reports disable_radix_cache=false. For uncached or short-context workloads, "
+                    "D normally runs with --disable-radix-cache to avoid radix-tree overhead."
+                )
+        elif disable_rc is True and long_cached:
             warnings.append(
-                "[D] server reports disable_radix_cache=false. In standard PD disaggregation, "
-                "D normally runs with --disable-radix-cache because prefix reuse happens on P."
+                f"[D] Long-context cached scenario (input={cfg.workload.input_len}, cache_hit={cfg.workload.p_cache_hit:.0%}) "
+                "has D-side radix cache disabled. Consider enabling --disaggregation-decode-enable-radix-cache "
+                "(and SGLANG_EXPERIMENTAL_DSV4_DECODE_RADIX_CACHE=1 where required, without D-side HiCache) "
+                "to share prefix KV memory on D and reduce P->D KV transfer."
             )
 
     page_size = info.get("page_size")
