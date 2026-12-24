@@ -16,9 +16,9 @@ Executed automatically before each run (or standalone via `python3 run.py -c my.
 | Speculative decoding on synthetic prompts | `WARN` | `speculative_algorithm` enabled on D without `dataset_path` | Synthetic prompts yield lower `spec_accept_length` (conservative lower bound); real-world traffic achieves higher throughput, or use `dataset_path` / `SGLANG_SIMULATE_ACC_LEN` to align acceptance rate |
 | `max_running_requests` too low | `ERROR` / `WARN` | Server `max_running_requests < target_concurrency` | Increase `--max-running-requests` to `1.5×–2×` of max target concurrency |
 | KV memory near limit | `WARN` | Estimated peak KV tokens (accounting for `attn_dp_size`) > 95% of `max_total_num_tokens` | Lower max sweep concurrency, raise `--mem-fraction-static`, or review DP/TP settings |
-| `page_size` mismatch | `WARN` | Server KV `page_size` differs from YAML `page_size` | Align YAML `page_size` with server for exact prefix cache hit rate |
+| `page_size` mismatch | `WARN` | Server KV `page_size` differs from `page_size` in the benchmark `.yaml` config (defaults to `256` if omitted) | Safe to ignore for uncached runs; for cached runs, set `page_size` in your `.yaml` config to match the server for exact prefix hit rates |
 | `tokenizer_worker_num > 7` | `WARN` | Server `tokenizer_worker_num > 7` | On accelerators with `max_proc_per_quantum=8`, workers inheriting GPU visibility can oversubscribe device 0 runlists; keep `<= 7` unless isolated |
-| Missing metrics endpoints | `WARN` | `p_metrics` or `d_metrics` omitted in YAML | Configure both endpoints and enable `--enable-metrics --enable-cache-report` on servers |
+| Missing metrics endpoints | `WARN` | `endpoints.p_metrics` or `endpoints.d_metrics` omitted in the benchmark `.yaml` config | Add both endpoints in your `.yaml` config and start servers with `--enable-metrics --enable-cache-report` |
 
 ---
 
@@ -62,7 +62,7 @@ Printed at the end of each step log and recorded in the `flags` column of `summa
 | :--- | :--- | :--- |
 | Prefix cache flag | Uncached P stage: `--disable-radix-cache`<br/>Cached P stage & **all D stages**: enabled (omit flag) | D-stage testing feeds through P at 99% cache hit so P never bottlenecks D |
 | `--enable-metrics --enable-cache-report` | **Required** | Exposes actual cache hit rate, queue depth, and KV usage for `pd-bench` |
-| `--page-size` | Match `page_size` in YAML (e.g. `64` / `256`) | Mismatch breaks prefix page alignment and lowers actual hit rate |
+| `--page-size` | Match `page_size` in benchmark `.yaml` (defaults to `256`, e.g. `64` / `256`) for cached runs | Mismatch breaks prefix page alignment and lowers actual hit rate (ignored for uncached runs) |
 | `--max-running-requests` / `--max-prefill-tokens` | `>= 128` for high-RPS workloads; chunk `16384~32768` | Prevents premature queuing on P during short-input high-RPS sweeps |
 | `--tokenizer-worker-num` | `4~8` for long contexts (`<= 7` on devices with `max_proc_per_quantum=8` unless isolated) | Parallelizes CPU tokenization to avoid single-process ingress bottlenecks |
 

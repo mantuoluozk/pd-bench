@@ -16,9 +16,9 @@
 | 投机解码 + 合成语料提示 | `WARN` | D 端开启了 `speculative_algorithm` 且未配置 `dataset_path` | 合成语料下实测 `spec_accept_length` 偏低（偏保守下界）；真实场景接受率更高时吞吐会相应提升，也可配 `dataset_path` 或 `SGLANG_SIMULATE_ACC_LEN` 对齐 |
 | `max_running_requests` 不足 | `ERROR` / `WARN` | 服务端 `max_running_requests < 目标并发` | 调大 `--max-running-requests` 至目标最大并发的 `1.5×–2×` |
 | KV 显存接近上限 | `WARN` | 按 `attn_dp_size` 估算的峰值 KV tokens 超过 `max_total_num_tokens` 的 95% | 降低最大压测并发、调大 `--mem-fraction-static` 或检查是否开启了合理的 DP/TP 切分 |
-| `page_size` 不一致 | `WARN` | 服务端 KV `page_size` 与 YAML 中 `page_size` 不同 | 修改 YAML 中 `page_size` 与服务端保持一致，保证前缀命中率对齐 |
+| `page_size` 不一致 | `WARN` | 服务端 KV `page_size` 与压测配置文件（`.yaml`，不写时默认 `256`）中的 `page_size` 不同 | 无缓存场景可忽略；有缓存场景建议在 `.yaml` 顶层补上 `page_size` 与服务端保持一致，保证前缀命中率对齐 |
 | `tokenizer_worker_num > 7` | `WARN` | 服务端分词器进程数超过 7 | 在存在 `max_proc_per_quantum=8` 限制的 GPU/HCU 上，未隔离卡可见性时会抢占 0 号卡 runlist 导致数倍降速，建议保持 `<= 7` |
-| 未配置 `p_metrics` / `d_metrics` | `WARN` | YAML 未填写 Prometheus 指标端点 | 补全 `endpoints.p_metrics` 与 `endpoints.d_metrics`，并在服务端开启 `--enable-metrics --enable-cache-report` |
+| 未配置 `p_metrics` / `d_metrics` | `WARN` | 压测配置文件（`.yaml`）的 `endpoints` 中未填写 Prometheus 指标端点 | 在 `.yaml` 中补全 `endpoints.p_metrics` 与 `endpoints.d_metrics`，并在服务端开启 `--enable-metrics --enable-cache-report` |
 
 ---
 
@@ -62,7 +62,7 @@
 | :--- | :--- | :--- |
 | 前缀缓存开关 | 无缓存 P 单测：`--disable-radix-cache`<br/>有缓存 P 单测 & **所有 D 单测**：不加（开启） | D 单测默认由 P 端以 99% 缓存命中喂料，避免 P 成为瓶颈 |
 | `--enable-metrics --enable-cache-report` | **必开** | 供 `pd-bench` 校验真实前缀命中率、队列深度与 KV 使用率 |
-| `--page-size` | 与 YAML 中 `page_size` 一致（如 `64` / `256`） | 不一致会导致共享前缀页未对齐、实际命中率偏低 |
+| `--page-size` | 有缓存场景建议与压测 `.yaml` 的 `page_size` 一致（默认 `256`，如 `64` / `256`） | 不一致会导致共享前缀页未对齐、实际命中率偏低（无缓存场景可忽略） |
 | `--max-running-requests` / `--max-prefill-tokens` | 高 RPS 场景建议 `>= 128`；chunk 按显存设 `16384~32768` | 避免高 RPS 短文本压测在 P 端提前排队 |
 | `--tokenizer-worker-num` | 长文本建议 `4~8`（海光 HCU 等受 `max_proc_per_quantum=8` 限制设备建议 `<= 7`） | 释放多核 CPU 并行分词，避免单进程事件循环成为长上下文入口瓶颈 |
 
