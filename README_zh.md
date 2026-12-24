@@ -28,7 +28,7 @@
 - **实时终端监控**：压测期间每 2 秒打印 `inflight`、`err`、`qps`、`ttft`/`tpot`、服务端 `run`/`q`/`kv%`/`retr`。
 - **灵活 SLA、Goodput 与离线重算**：在 `sla` 中直接按 `ttft_<指标>` / `tpot_<指标>` 填写所需阈值（单位 `ms`，支持 `mean` / `p50` / `p90` / `p95` / `p99`），例如 `sla: { ttft_p90: 4000, tpot_p90: 20 }`，也支持嵌套写法 `ttft_ms: { p90: 4000 }`。自动统计逐请求达标率 **Goodput（`goodput_pct` / `goodput_qps`）**，保存 `raw/*.jsonl` 与 `*.meta.json`，调整 SLA 时可直接离线重算。
 - **兼容 SGLang 与 vLLM**：基于标准 `/v1/chat/completions` 接口，自动识别 `sglang:*` 与 `vllm:*` Prometheus 指标（含队列、KV 使用率、抢占重算、前缀缓存命中率与投机解码平均接受长度 `spec_accept_length`；服务端开启 `--enable-metrics --enable-cache-report` 即可自动采集）。
-- **开箱可视化与 CSV 导出**：默认同时输出 `.svg` 与 `.png` 曲线图，以及分阶段 `p.csv`/`d.csv`、合并 `summary.csv` 与 `report.md`（支持 `pd` 与 `p_only` 场景），方便直接用 Excel 或飞书表格汇总。
+- **开箱可视化与 CSV 导出**：默认直接输出 `.png` 曲线图（无图形库时自动兜底 `.svg`），以及分阶段 `p.csv`/`d.csv`、合并 `summary.csv` 与 `report.md`（支持 `pd` 与 `p_only` 场景），方便直接用 Excel 或飞书表格汇总。
 
 ```text
   config.yaml ──► 环境与参数体检 ──► P（并发探路 → RPS 精测） ──► D（稳态并发） ──► xPyD 配比 + 报告 + SVG

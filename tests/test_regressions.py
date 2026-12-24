@@ -499,8 +499,7 @@ def test_ponly_report_and_pil_png(tmp_path):
         {"role": "p", "target_rps": 0.75, "qps": 0.75, "input_throughput": 98304, "ttft_mean": 3000, "ttft_p90": 4500, "ttft_p99": 5000, "goodput_pct": 100.0, "actual_cache_hit": 0.90, "server_queue_peak": 0, "sla_pass": True, "valid": True},
     ]
     charts = write_curve_plots(tmp_path / "charts", "p_ttft_vs_rps", "P TTFT", "RPS", "TTFT (ms)", {"p90": [(0.75, 4500.0)]}, sla_lines=[("SLA p90<=20000", 20000.0)])
-    assert any(p.suffix == ".svg" for p in charts)
-    assert any(p.suffix == ".png" for p in charts)
+    assert len(charts) == 1 and charts[0].suffix == ".png" and charts[0].exists()
     pil_png = _write_pil_png(tmp_path / "pil_test.png", "PIL Test", "RPS", "TTFT", {"p90": [(0.5, 2000.0), (1.0, 4000.0)]}, sla_lines=[("SLA", 5000.0)])
     assert pil_png is not None and pil_png.exists() and pil_png.stat().st_size > 100
 

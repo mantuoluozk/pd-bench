@@ -228,18 +228,8 @@ def write_curve_plots(
     sla_lines: Optional[List[Tuple[str, float]]] = None,
     invalid_points: Optional[List[Tuple[float, float]]] = None,
 ) -> List[Path]:
-    """Always writes zero-dependency SVG; also writes PNG via matplotlib, cairosvg, or Pillow."""
+    """Write PNG (via matplotlib or Pillow); fall back to zero-dependency SVG only if PNG fails."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    svg_path = write_svg_curve(
-        out_dir / f"{stem}.svg",
-        title=title,
-        x_label=x_label,
-        y_label=y_label,
-        series=series,
-        sla_lines=sla_lines,
-        invalid_points=invalid_points,
-    )
-    written: List[Path] = [svg_path]
     png_path = out_dir / f"{stem}.png"
     try:
         import matplotlib  # type: ignore
@@ -279,17 +269,7 @@ def write_curve_plots(
         fig.tight_layout()
         fig.savefig(png_path)
         plt.close(fig)
-        written.append(png_path)
-        return written
-    except Exception:
-        pass
-
-    try:
-        import cairosvg  # type: ignore
-
-        cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), scale=2.0)
-        written.append(png_path)
-        return written
+        return [png_path]
     except Exception:
         pass
 
@@ -303,5 +283,15 @@ def write_curve_plots(
         invalid_points=invalid_points,
     )
     if pil_out is not None:
-        written.append(pil_out)
-    return written
+        return [pil_out]
+
+    svg_path = write_svg_curve(
+        out_dir / f"{stem}.svg",
+        title=title,
+        x_label=x_label,
+        y_label=y_label,
+        series=series,
+        sla_lines=sla_lines,
+        invalid_points=invalid_points,
+    )
+    return [svg_path]
