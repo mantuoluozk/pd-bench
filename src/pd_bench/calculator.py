@@ -202,6 +202,11 @@ def compute_sizing(
                 d_n = max(1, int(d_n))
                 if d_n <= max_side:
                     raw_pairs.add((p_n, d_n))
+        if not raw_pairs:
+            for d_n in (4, 8, 12, max_side):
+                if 1 <= d_n <= max_side:
+                    raw_pairs.add((1, d_n))
+            raw_pairs.add((1, max(1, int(round(ideal)))))
     elif ideal > 0:
         inv = 1.0 / ideal
         for d_n in range(1, min(4, max_side) + 1):
@@ -209,6 +214,11 @@ def compute_sizing(
                 p_n = max(1, int(p_n))
                 if p_n <= max_side:
                     raw_pairs.add((p_n, d_n))
+        if not raw_pairs:
+            for p_n in (4, 8, 12, max_side):
+                if 1 <= p_n <= max_side:
+                    raw_pairs.add((p_n, 1))
+            raw_pairs.add((max(1, int(round(inv))), 1))
     else:
         raw_pairs.add((1, 1))
 

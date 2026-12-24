@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import WorkloadConfig
@@ -151,8 +152,9 @@ class PayloadBuilder:
             else ""
         )
         # Pre-generate a reusable tail body of exact length minus measured request tag header.
+        self._run_salt = f"{int(time.time() * 1000) % 10000:04d}"
         self._suffix_total_target = max(1, self.input_len - self._overhead - content_prefix_target)
-        sample_tag = "\n\nRequest #000000. " if self._shared_prefix_text else "Request #000000. "
+        sample_tag = "\n\nRequest #0000-000000. " if self._shared_prefix_text else "Request #0000-000000. "
         if self._tokenizer is not None:
             measured_tag = len(self._tokenizer.encode(sample_tag, add_special_tokens=False))
         else:
@@ -208,7 +210,7 @@ class PayloadBuilder:
                 "stream_options": {"include_usage": True},
             }
 
-        tag = f"Request #{req_index:06d}. "
+        tag = f"Request #{self._run_salt}-{req_index:06d}. "
         tail = self._tail_body_cache[req_index % len(self._tail_body_cache)]
         if self._shared_prefix_text:
             content = f"{self._shared_prefix_text}\n\n{tag}{tail}"

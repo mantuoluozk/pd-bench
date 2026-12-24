@@ -303,3 +303,77 @@ def test_report_surfaces_goodput_cache_hit_and_mean_sla_note(tmp_path):
     assert "hit=90.0%" in text
     assert "goodput=77.9%" in text
     assert "xfer_q_peak=14" in text
+
+
+def test_extreme_ratio_fallback_candidates():
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        gpus_per_node=GpusConfig(p=8, d=8),
+        workload=WorkloadConfig(input_len=512, output_len=8192, p_cache_hit=0.0, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"p90": 2000.0}, tpot_ms={"p90": 35.0}),
+    )
+    p_rows = [{"qps": "59.36", "input_throughput": "30513", "ttft_p90": "1325.9", "valid": "True"}]
+    d_rows = [{"concurrency": "256", "qps": "0.756", "output_throughput": "6186", "tpot_p90": "33.57", "valid": "True"}]
+    res = compute_sizing(p_rows, d_rows, cfg)
+    assert res.recommended is not None
+    assert len(res.candidates) >= 4
+    labels = {f"{c.p_nodes}P{c.d_nodes}D" for c in res.candidates}
+    assert "1P16D" in labels
+    assert "1P79D" in labels
+
+
+def test_server_running_mean_prevents_false_conc_not_saturated():
+    from pd_bench.metrics import MetricsDelta
+
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        workload=WorkloadConfig(input_len=512, output_len=8192, p_cache_hit=0.0, allow_fake_prompt=True),
+        sla=SLAConfig(tpot_ms={"p90": 35.0}),
+    )
+    # 10 requests over 10s with 4.3s e2e => actual_conc = 4.3 (< 0.7 * 10 = 7.0), but server_running_mean = 8.4
+    recs = [
+        RequestRecord(
+            req_index=i, t_send=0.0 + i * 0.5, t_first=0.1 + i * 0.5, t_end=4.3 + i * 0.5,
+            prompt_tokens=512, expected_prompt_tokens=512, completion_tokens=8192,
+            expected_output_tokens=8192, cached_tokens=None, ttft_ms=100.0, tpot_ms=15.0,
+            e2e_ms=4300.0, success=True, in_steady_window=True,
+        )
+        for i in range(10)
+    ]
+    delta = MetricsDelta(mean_running_reqs=8.4, peak_running_reqs=10.0)
+    summary = aggregate_step(
+        role="d", records=recs, target_rps=None, target_concurrency=10, cfg=cfg,
+        metrics_delta=delta, server_max_running=64,
+    )
+    assert summary.valid
+    assert not any(f.startswith("CONC_NOT_SATURATED") for f in summary.flags)
+
+
+def test_single_timeout_outlier_does_not_collapse_qps():
+    cfg = BenchConfig(
+        endpoints=EndpointsConfig(router="http://127.0.0.1:30000"),
+        workload=WorkloadConfig(input_len=512, output_len=1, p_cache_hit=0.0, request_timeout_s=600.0, max_error_rate=0.05, allow_fake_prompt=True),
+        sla=SLAConfig(ttft_ms={"p90": 2000.0}),
+    )
+    recs = [
+        RequestRecord(
+            req_index=i, t_send=i * 0.1, t_first=i * 0.1 + 1.0, t_end=i * 0.1 + 1.0,
+            prompt_tokens=512, expected_prompt_tokens=512, completion_tokens=1,
+            expected_output_tokens=1, cached_tokens=None, ttft_ms=1000.0, tpot_ms=None,
+            e2e_ms=1000.0, success=True, in_steady_window=True,
+        )
+        for i in range(50)
+    ]
+    # Add 1 stuck 600s timeout failure (2% error rate <= 5%)
+    recs.append(
+        RequestRecord(
+            req_index=50, t_send=1.0, t_first=None, t_end=601.0,
+            prompt_tokens=512, expected_prompt_tokens=512, completion_tokens=0,
+            expected_output_tokens=1, cached_tokens=None, ttft_ms=None, tpot_ms=None,
+            e2e_ms=600000.0, success=False, error="TimeoutError", in_steady_window=True,
+        )
+    )
+    summary = aggregate_step(role="p", records=recs, target_rps=10.0, target_concurrency=512, cfg=cfg)
+    assert summary.window_duration_s < 10.0
+    assert summary.qps > 5.0
+    assert "TIMEOUT_OUTLIER(1)" in summary.flags

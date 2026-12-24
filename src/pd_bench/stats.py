@@ -158,9 +158,10 @@ def aggregate_step(
     fail_recs = [r for r in steady if not r.success]
     err_rate = (len(fail_recs) / total) if total > 0 else 1.0
 
-    if steady:
-        win_start = min(r.t_send for r in steady)
-        win_end = max(r.t_end for r in steady)
+    span_recs = ok_recs if ok_recs else steady
+    if span_recs:
+        win_start = min(r.t_send for r in span_recs)
+        win_end = max(r.t_end for r in span_recs)
         win_dur = max(1e-6, win_end - win_start)
     else:
         win_dur = 1e-6
@@ -245,6 +246,13 @@ def aggregate_step(
         violations.extend(v_p + v_d)
     if err_rate > cfg.workload.max_error_rate:
         flags.append(f"ERROR_RATE_HIGH({err_rate:.1%})")
+    timeout_fails = [
+        r for r in fail_recs
+        if (r.error and "timeout" in r.error.lower())
+        or (r.e2e_ms >= cfg.workload.request_timeout_s * 950.0)
+    ]
+    if timeout_fails:
+        flags.append(f"TIMEOUT_OUTLIER({len(timeout_fails)})")
 
     if role in ("d", "single") and ok_recs and not cfg.workload.dataset_path:
         mismatched = sum(
@@ -300,9 +308,12 @@ def aggregate_step(
         if server_max_running is not None and server_max_running < target_concurrency:
             flags.append(f"MAX_RUNNING_CAPPED({server_max_running}<{target_concurrency})")
         min_ratio = cfg.sweep.d.min_conc_ratio if role == "d" else cfg.sweep.single.min_conc_ratio
-        if actual_conc < min_ratio * target_concurrency:
+        effective_conc = actual_conc
+        if metrics_delta is not None and metrics_delta.mean_running_reqs is not None:
+            effective_conc = max(actual_conc, metrics_delta.mean_running_reqs)
+        if effective_conc < min_ratio * target_concurrency:
             flags.append(
-                f"CONC_NOT_SATURATED({actual_conc:.1f}<{min_ratio * target_concurrency:.1f})"
+                f"CONC_NOT_SATURATED({effective_conc:.1f}<{min_ratio * target_concurrency:.1f})"
             )
 
     hard_prefixes = (
