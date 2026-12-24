@@ -117,7 +117,7 @@ def should_continue_p_probe(
 
 def next_boundary_rps(
     summaries: List[StepSummary],
-    max_extra_steps: int = 6,
+    max_extra_steps: int = 12,
     extra_used: int = 0,
     min_consec_fails: int = 2,
 ) -> tuple[Optional[float], str]:
@@ -171,7 +171,7 @@ def next_boundary_rps(
 def next_boundary_conc(
     summaries: List[StepSummary],
     max_conc: int,
-    max_extra_steps: int = 4,
+    max_extra_steps: int = 16,
     extra_used: int = 0,
 ) -> tuple[Optional[int], str]:
     """Auto-expand D/single concurrency sweep if all points still PASS or all FAIL."""
@@ -335,7 +335,7 @@ async def _run_p_stage(
     # Auto-expand or bisect if the initial RPS sweep did not bracket the SLA boundary.
     extra = 0
     while True:
-        next_rps, reason = next_boundary_rps(summaries, max_extra_steps=6, extra_used=extra)
+        next_rps, reason = next_boundary_rps(summaries, max_extra_steps=12, extra_used=extra)
         if next_rps is None:
             if reason:
                 print(f"[STOP] Auto-expansion stopped: {reason}")
@@ -421,7 +421,7 @@ async def _run_conc_stage(
     max_conc = server_max_running if server_max_running else max(sw.concurrency) * 4
     extra = 0
     while True:
-        next_c, reason = next_boundary_conc(summaries, max_conc=max_conc, max_extra_steps=4, extra_used=extra)
+        next_c, reason = next_boundary_conc(summaries, max_conc=max_conc, max_extra_steps=16, extra_used=extra)
         if next_c is None:
             if reason:
                 print(f"[STOP] Auto-expansion stopped: {reason}")
