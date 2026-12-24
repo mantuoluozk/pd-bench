@@ -260,7 +260,7 @@ async def _run_p_stage(
             if conc > max_probe_conc:
                 print(f"[STOP] Skipping conc={conc} (> ceiling {max_probe_conc}).")
                 break
-            probe_reqs = max(conc * cfg.sweep.p.probe_requests_factor, conc)
+            probe_reqs = max(conc * cfg.sweep.p.probe_requests_factor, 48)
             print(f"--> Probing P concurrency={conc} ({probe_reqs} reqs) ...")
             summary, recs, _ = await run_closed_loop_step(
                 session, cfg, builder,
@@ -271,7 +271,7 @@ async def _run_p_stage(
                 server_max_running=server_max_running,
                 num_requests_override=probe_reqs,
                 label_override=f"P-probe conc={conc}",
-                trim_warmup_frac_override=0.0,
+                trim_warmup_frac_override=0.15,
             )
             req_offset += len(recs) + 1
             print(

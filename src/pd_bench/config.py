@@ -86,11 +86,11 @@ class SLAConfig:
 @dataclass
 class PSweepConfig:
     probe_concurrency: List[int] = field(default_factory=lambda: [4, 8, 16, 32])
-    probe_requests_factor: int = 2
+    probe_requests_factor: int = 3
     rps: Optional[List[float]] = None     # None => auto-derived from Stage 1 probe!
     rps_points: int = 6
-    num_requests: Optional[int] = None    # None => adaptive (max(rps*30, 64), capped at 256)
-    max_concurrency: int = 128
+    num_requests: Optional[int] = None    # None => adaptive (max(rps*30, 64), capped at 1024)
+    max_concurrency: int = 512
     trim_warmup_s: float = 5.0
     burstiness: float = float("inf")      # inf = uniform (default); 1.0 = poisson
     cooldown_s: float = 3.0
@@ -221,11 +221,11 @@ def _parse_p_sweep(raw: Dict[str, Any]) -> PSweepConfig:
         raise ValueError("sweep.p.rps values must be > 0")
     return PSweepConfig(
         probe_concurrency=probe_list,
-        probe_requests_factor=int(raw.get("probe_requests_factor", 2)),
+        probe_requests_factor=int(raw.get("probe_requests_factor", 3)),
         rps=rps_list,
         rps_points=int(raw.get("rps_points", 6)),
         num_requests=int(raw["num_requests"]) if raw.get("num_requests") is not None else None,
-        max_concurrency=int(raw.get("max_concurrency", 128)),
+        max_concurrency=int(raw.get("max_concurrency", 512)),
         trim_warmup_s=float(raw.get("trim_warmup_s", 5.0)),
         burstiness=(
             1.0

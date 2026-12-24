@@ -161,7 +161,7 @@ def _next_interval(rng: random.Random, rps: float, burstiness: float) -> float:
 def auto_p_num_requests(target_rps: float, explicit: Optional[int]) -> int:
     if explicit is not None:
         return max(1, explicit)
-    return max(64, min(256, int(round(target_rps * 30.0))))
+    return max(64, min(1024, int(round(target_rps * 30.0))))
 
 
 def auto_d_num_requests(conc: int, waves: int, min_requests: int, explicit: Optional[int]) -> int:

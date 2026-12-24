@@ -487,7 +487,7 @@ async def run_preflight(
             f"Could not auto-detect model id from {cfg.endpoints.router} (/v1/models or /get_model_info)."
         )
 
-    p_max_conc = cfg.sweep.p.max_concurrency
+    p_max_conc = max(cfg.sweep.p.probe_concurrency) if cfg.sweep.p.probe_concurrency else 32
     d_max_conc = max(cfg.sweep.d.concurrency) if cfg.sweep.d.concurrency else 64
     single_max_conc = max(cfg.sweep.single.concurrency) if cfg.sweep.single.concurrency else 64
 
