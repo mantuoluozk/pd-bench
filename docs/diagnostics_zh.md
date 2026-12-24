@@ -58,10 +58,11 @@
 
 1. **缓存开关**：P 端按场景切换（有缓存开启、无缓存 P 阶段加 `--disable-radix-cache`、D 阶段始终开启以 99% 喂料）；D 端常规场景保持 `--disable-radix-cache`。
 2. **并发与显存**：`--max-running-requests` 至少设为目标最大并发的 `1.5×–2×`；长上下文关注 `sglang:token_usage` 与 `retraction`。
-3. **指标开关**：P/D 均开启 `--enable-metrics`，P 端开启 `--enable-cache-report`。
-4. **分词器进程数**：海光 HCU 等受 `max_proc_per_quantum=8` 限制的设备，未隔离卡可见性时建议 `--tokenizer-worker-num <= 7`。
-5. **RDMA / RoCE 网络**：核对 P/D 两端 `MTU`、DSCP/TC、PFC 一致性，`--disaggregation-ib-device` 仅列健康网卡。
-6. **端口清理**：重启 `sglang_router` 前清理残留进程，避免指标端口（如 `29000`）报 `Address already in use`，并确保 P/D `bootstrap` 端口跨机互通。
+3. **指标开关**：P/D 均开启 `--enable-metrics`，P 端开启 `--enable-cache-report`。开启后工具会自动采集前缀缓存命中率、队列/KV 指标，以及投机解码（MTP/EAGLE/DSPARK）的平均接受长度 `spec_accept_length`（通过 `Δsglang:generation_tokens_total / Δsglang:spec_verify_calls_total` 或 `sglang:spec_accept_length` 自动计算，无需额外服务端参数）。
+4. **投机解码压测口径**：当 D 端开启投机解码且使用随机合成 prompt 压测时，实际接受长度通常低于真实文本场景，测得吞吐偏保守；切换真实业务数据集（`dataset_path`）时接受率变高、吞吐会相应提升，也可在纯性能压测时通过设置固定模拟接受长度（`SGLANG_SIMULATE_ACC_LEN`）模拟真实场景接受率。
+5. **分词器进程数**：海光 HCU 等受 `max_proc_per_quantum=8` 限制的设备，未隔离卡可见性时建议 `--tokenizer-worker-num <= 7`。
+6. **RDMA / RoCE 网络**：核对 P/D 两端 `MTU`、DSCP/TC、PFC 一致性，`--disaggregation-ib-device` 仅列健康网卡。
+7. **端口清理**：重启 `sglang_router` 前清理残留进程，避免指标端口（如 `29000`）报 `Address already in use`，并确保 P/D `bootstrap` 端口跨机互通。
 
 ---
 

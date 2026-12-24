@@ -56,10 +56,11 @@ Printed at the end of each step log and recorded in the `flags` column of `summa
 
 1. **Cache flags**: Match P's `--disable-radix-cache` to the test stage (enabled for cached P & all D-stage feeds; disabled for uncached P). Keep `--disable-radix-cache` on D for standard PD.
 2. **Concurrency & KV headroom**: Set `--max-running-requests` to `1.5×–2×` of max sweep concurrency and watch `sglang:token_usage` / retractions on long contexts.
-3. **Metrics**: Enable `--enable-metrics` on P/D and `--enable-cache-report` on P.
-4. **Tokenizer workers**: On devices with `max_proc_per_quantum=8`, keep `--tokenizer-worker-num <= 7` unless device visibility is isolated.
-5. **RDMA / RoCE QoS**: Verify matching `MTU`, DSCP/TC, and PFC across P and D, and only list healthy links in `--disaggregation-ib-device`.
-6. **Port hygiene**: Clean up stale `sglang_router` processes before restart (avoiding metrics port `Address already in use`) and verify cross-node bootstrap port connectivity.
+3. **Metrics**: Enable `--enable-metrics` on P/D and `--enable-cache-report` on P. This automatically exposes prefix cache hit rate, queue/KV metrics, and speculative decoding `spec_accept_length` (derived from `Δsglang:generation_tokens_total / Δsglang:spec_verify_calls_total` or `sglang:spec_accept_length`, with no extra server flags needed).
+4. **Speculative decoding with synthetic prompts**: When speculative decoding (MTP/EAGLE/DSPARK) is enabled on D, synthetic prompts yield lower acceptance length than real text, giving a conservative throughput lower bound; throughput will be higher on real-world datasets (`dataset_path`), or you can set a fixed `SGLANG_SIMULATE_ACC_LEN` during pure performance benchmarking to simulate real-world acceptance rates.
+5. **Tokenizer workers**: On devices with `max_proc_per_quantum=8`, keep `--tokenizer-worker-num <= 7` unless device visibility is isolated.
+6. **RDMA / RoCE QoS**: Verify matching `MTU`, DSCP/TC, and PFC across P and D, and only list healthy links in `--disaggregation-ib-device`.
+7. **Port hygiene**: Clean up stale `sglang_router` processes before restart (avoiding metrics port `Address already in use`) and verify cross-node bootstrap port connectivity.
 
 ---
 

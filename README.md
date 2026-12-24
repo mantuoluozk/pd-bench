@@ -27,8 +27,8 @@ Measure single-node Prefill and Decode limits with automated validation, derive 
 - **Explicit PD prefix-cache checks**: Verifies P-side `disable_radix_cache` and Prometheus `Δcached_tokens / Δprompt_tokens`, while keeping D-side `--disable-radix-cache` compliant. For uncached scenarios (`cache_hit: 0.0`), D single-node testing feeds through P at `99%` cache hit by default so P does not bottleneck D.
 - **Real-time monitoring**: Prints `inflight`, `err`, `qps`, `ttft`/`tpot`, `run`, `q`, `kv%`, and `retr` every 2 seconds while running.
 - **Flexible SLA, Goodput & offline re-scoring**: Specify only the metrics you need in `ms` using `ttft_<metric>` / `tpot_<metric>` (supported: `mean`, `p50`, `p90`, `p95`, `p99`), e.g. `sla: { ttft_p90: 4000, tpot_p90: 20 }`. Nested form (`ttft_ms: { p90: 4000 }`) also works. Per-request **Goodput (`goodput_pct` / `goodput_qps`)** is reported automatically, and `raw/*.jsonl` + `*.meta.json` are saved for offline re-evaluation.
-- **SGLang & vLLM compatible**: Standard `/v1/chat/completions` traffic with automatic Prometheus detection for both `sglang:*` and `vllm:*` metrics.
-- **Zero-dependency charts & CSV export**: Generates self-contained `.svg` curves automatically (plus `.png` when `matplotlib` is installed), along with per-stage `p.csv`/`d.csv` and a combined `summary.csv` ready for spreadsheets.
+- **SGLang & vLLM compatible**: Standard `/v1/chat/completions` traffic with automatic Prometheus detection for `sglang:*` and `vllm:*` metrics (queues, KV usage, retractions, prefix cache hit rate, and speculative decoding `spec_accept_length`; simply start servers with `--enable-metrics --enable-cache-report`).
+- **Out-of-the-box charts & CSV export**: Generates both `.svg` and `.png` curves automatically, along with per-stage `p.csv`/`d.csv`, combined `summary.csv`, and `report.md` (for both `pd` and `p_only` modes) ready for spreadsheets.
 
 ```text
   config.yaml ──► Preflight Check ──► P (Probe → RPS) ──► D (Steady Conc) ──► xPyD Ratio + Report + SVG
