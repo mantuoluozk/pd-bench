@@ -33,6 +33,8 @@ DECODE_TRANSFER_METRIC = "sglang:num_decode_transfer_queue_reqs"
 BOOTSTRAP_FAILED_METRIC = "sglang:num_bootstrap_failed_reqs_total"
 TRANSFER_FAILED_METRIC = "sglang:num_transfer_failed_reqs_total"
 PREFILL_RETRIES_METRIC = "sglang:num_prefill_retries_total"
+GENERATION_TOKENS_METRIC = "sglang:generation_tokens_total"
+SPEC_VERIFY_CALLS_METRIC = "sglang:spec_verify_calls_total"
 SPEC_ACCEPT_LEN_METRICS = (
     "sglang:spec_accept_length",
     "sglang:avg_spec_accept_length",
@@ -148,6 +150,8 @@ class MetricsSnapshot:
     bootstrap_failed_total: Optional[float] = None
     transfer_failed_total: Optional[float] = None
     prefill_retries_total: Optional[float] = None
+    generation_tokens_total: Optional[float] = None
+    spec_verify_calls_total: Optional[float] = None
     spec_accept_length: Optional[float] = None
 
     @classmethod
@@ -196,6 +200,8 @@ class MetricsSnapshot:
             bootstrap_failed_total=sum_metric(s, BOOTSTRAP_FAILED_METRIC, engine_type),
             transfer_failed_total=sum_metric(s, TRANSFER_FAILED_METRIC, engine_type),
             prefill_retries_total=sum_metric(s, PREFILL_RETRIES_METRIC, engine_type),
+            generation_tokens_total=sum_metric(s, GENERATION_TOKENS_METRIC, engine_type),
+            spec_verify_calls_total=sum_metric(s, SPEC_VERIFY_CALLS_METRIC, engine_type),
             spec_accept_length=_first_gauge(SPEC_ACCEPT_LEN_METRICS, engine_type, mode="mean_dp"),
         )
 
@@ -251,6 +257,8 @@ def compute_delta(
         dbf, r4 = _counter_delta(before.bootstrap_failed_total, after.bootstrap_failed_total)
         dtf, r5 = _counter_delta(before.transfer_failed_total, after.transfer_failed_total)
         dpr, r6 = _counter_delta(before.prefill_retries_total, after.prefill_retries_total)
+        dgen, _ = _counter_delta(before.generation_tokens_total, after.generation_tokens_total)
+        dver, _ = _counter_delta(before.spec_verify_calls_total, after.spec_verify_calls_total)
         out.counter_reset = any((r1, r2, r3, r4, r5, r6))
         out.delta_cached_tokens = dc
         out.delta_prompt_tokens = dp
@@ -260,6 +268,8 @@ def compute_delta(
         out.delta_prefill_retries = dpr
         if dc is not None and dp is not None and dp > 0:
             out.actual_cache_hit_rate = dc / dp
+        if dgen is not None and dver is not None and dver > 0 and dgen > 0:
+            out.mean_spec_accept_length = dgen / dver
     if series:
         out.sample_count = len(series)
 
@@ -282,7 +292,7 @@ def compute_delta(
         if rr:
             out.mean_running_reqs = sum(rr) / len(rr)
         sal = [v for v in _vals("spec_accept_length") if v > 0]
-        if sal:
+        if sal and out.mean_spec_accept_length is None:
             out.mean_spec_accept_length = sum(sal) / len(sal)
     return out
 

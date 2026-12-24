@@ -454,6 +454,21 @@ def test_spec_accept_length_metrics_and_note():
     assert delta.mean_spec_accept_length is not None
     assert abs(delta.mean_spec_accept_length - 3.6) < 1e-6
 
+    # Also verify exact counter-ratio derivation: delta(generation_tokens_total) / delta(spec_verify_calls_total)
+    s0 = MetricsSnapshot.from_text(
+        'sglang:generation_tokens_total{engine_type="decode"} 1000.0\n'
+        'sglang:spec_verify_calls_total{engine_type="decode"} 250.0\n',
+        engine_type="decode",
+    )
+    s1 = MetricsSnapshot.from_text(
+        'sglang:generation_tokens_total{engine_type="decode"} 2800.0\n'
+        'sglang:spec_verify_calls_total{engine_type="decode"} 650.0\n',
+        engine_type="decode",
+    )
+    d_ratio = compute_delta(s0, s1)
+    assert d_ratio.mean_spec_accept_length is not None
+    assert abs(d_ratio.mean_spec_accept_length - 4.5) < 1e-6
+
     cfg = BenchConfig(
         endpoints=EndpointsConfig(router="http://127.0.0.1:8000"),
         workload=WorkloadConfig(input_len=102400, output_len=1024, allow_fake_prompt=True),
