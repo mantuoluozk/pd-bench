@@ -139,6 +139,42 @@ def plot_role_rows(
             return v
         return str(v).strip().lower() in ("true", "1", "yes", "")
 
+    def _emit_plot(
+        x_key: str,
+        x_lbl: str,
+        prefix: str,
+        y_lbl: str,
+        stem: str,
+        title: str,
+        rules: Dict[str, float],
+    ) -> List[Path]:
+        series: Dict[str, List[tuple[float, float]]] = {"mean": [], "p90": [], "p99": []}
+        invalid_pts: List[tuple[float, float]] = []
+        for r in rows:
+            x = _f(r, x_key)
+            if x <= 0:
+                continue
+            if _valid(r):
+                series["mean"].append((x, _f(r, f"{prefix}_mean")))
+                if f"{prefix}_p90" in r and r.get(f"{prefix}_p90") not in (None, ""):
+                    series["p90"].append((x, _f(r, f"{prefix}_p90")))
+                if f"{prefix}_p99" in r and r.get(f"{prefix}_p99") not in (None, ""):
+                    series["p99"].append((x, _f(r, f"{prefix}_p99")))
+            else:
+                invalid_pts.append((x, _f(r, f"{prefix}_mean")))
+        series = {k: v for k, v in series.items() if v}
+        sla_lines = [(f"SLA {k} <= {v:g}ms", v) for k, v in rules.items()]
+        return write_curve_plots(
+            charts_dir,
+            stem=stem,
+            title=title,
+            x_label=x_lbl,
+            y_label=y_lbl,
+            series=series,
+            sla_lines=sla_lines,
+            invalid_points=invalid_pts or None,
+        )
+
     if role == "p":
         has_target_rps = any(r.get("target_rps") not in (None, "") for r in rows)
         if has_target_rps:
@@ -147,46 +183,50 @@ def plot_role_rows(
         else:
             x_key, x_lbl = "qps", "QPS (req/s)"
             stem, title = "p_ttft_vs_qps", f"[{cfg.scenario_name}] P-node TTFT vs QPS"
-        prefix, y_lbl = "ttft", "TTFT (ms)"
-        rules = cfg.sla.ttft_ms
-    else:
-        x_key = (
-            "concurrency"
-            if rows and "concurrency" in rows[0] and "target_concurrency" not in rows[0]
-            else "target_concurrency"
-        )
-        x_lbl = "Target Concurrency"
-        prefix, y_lbl = "tpot", "TPOT (ms)"
-        stem = "d_tpot_vs_conc" if role == "d" else "single_tpot_vs_conc"
-        title = f"[{cfg.scenario_name}] {role.upper()} TPOT vs Concurrency"
-        rules = cfg.sla.tpot_ms
+        return _emit_plot(x_key, x_lbl, "ttft", "TTFT (ms)", stem, title, cfg.sla.ttft_ms)
 
-    series: Dict[str, List[tuple[float, float]]] = {"mean": [], "p90": [], "p99": []}
-    invalid_pts: List[tuple[float, float]] = []
-    for r in rows:
-        x = _f(r, x_key)
-        if x <= 0:
-            continue
-        if _valid(r):
-            series["mean"].append((x, _f(r, f"{prefix}_mean")))
-            if f"{prefix}_p90" in r and r.get(f"{prefix}_p90") not in (None, ""):
-                series["p90"].append((x, _f(r, f"{prefix}_p90")))
-            if f"{prefix}_p99" in r and r.get(f"{prefix}_p99") not in (None, ""):
-                series["p99"].append((x, _f(r, f"{prefix}_p99")))
-        else:
-            invalid_pts.append((x, _f(r, f"{prefix}_mean")))
+    x_key = (
+        "concurrency"
+        if rows and "concurrency" in rows[0] and "target_concurrency" not in rows[0]
+        else "target_concurrency"
+    )
+    x_lbl = "Target Concurrency"
+    if role == "single":
+        out_paths: List[Path] = []
+        if cfg.sla.ttft_ms:
+            out_paths.extend(
+                _emit_plot(
+                    x_key,
+                    x_lbl,
+                    "ttft",
+                    "TTFT (ms)",
+                    "single_ttft_vs_conc",
+                    f"[{cfg.scenario_name}] SINGLE TTFT vs Concurrency",
+                    cfg.sla.ttft_ms,
+                )
+            )
+        if cfg.sla.tpot_ms or not cfg.sla.ttft_ms:
+            out_paths.extend(
+                _emit_plot(
+                    x_key,
+                    x_lbl,
+                    "tpot",
+                    "TPOT (ms)",
+                    "single_tpot_vs_conc",
+                    f"[{cfg.scenario_name}] SINGLE TPOT vs Concurrency",
+                    cfg.sla.tpot_ms,
+                )
+            )
+        return out_paths
 
-    series = {k: v for k, v in series.items() if v}
-    sla_lines = [(f"SLA {k} <= {v:g}ms", v) for k, v in rules.items()]
-    return write_curve_plots(
-        charts_dir,
-        stem=stem,
-        title=title,
-        x_label=x_lbl,
-        y_label=y_lbl,
-        series=series,
-        sla_lines=sla_lines,
-        invalid_points=invalid_pts or None,
+    return _emit_plot(
+        x_key,
+        x_lbl,
+        "tpot",
+        "TPOT (ms)",
+        "d_tpot_vs_conc",
+        f"[{cfg.scenario_name}] D TPOT vs Concurrency",
+        cfg.sla.tpot_ms,
     )
 
 
