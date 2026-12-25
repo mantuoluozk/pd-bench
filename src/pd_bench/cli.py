@@ -575,7 +575,9 @@ async def _run_pipeline(cfg: BenchConfig, args: argparse.Namespace) -> int:
             args.report_dir,
         )
 
-    conn = aiohttp.TCPConnector(limit=0)
+    # Keep keepalive_timeout below uvicorn's default 5s so idle sockets are not
+    # reused after long prompt-building phases (e.g. 128K single-node warmup).
+    conn = aiohttp.TCPConnector(limit=0, keepalive_timeout=2.0)
     async with aiohttp.ClientSession(connector=conn) as session:
         if only == "check":
             role = "single" if cfg.mode == "single" else "p"
@@ -692,7 +694,9 @@ async def _run_all(config_path: str, args: argparse.Namespace) -> int:
 
     # Detect current P radix-cache state once
     p_disabled = False
-    conn = aiohttp.TCPConnector(limit=0)
+    # Keep keepalive_timeout below uvicorn's default 5s so idle sockets are not
+    # reused after long prompt-building phases (e.g. 128K single-node warmup).
+    conn = aiohttp.TCPConnector(limit=0, keepalive_timeout=2.0)
     async with aiohttp.ClientSession(connector=conn) as session:
         if configs and configs[0].endpoints.p_metrics:
             from .metrics import fetch_server_info
